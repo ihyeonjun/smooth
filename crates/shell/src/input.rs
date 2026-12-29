@@ -111,6 +111,7 @@ impl App {
             Ev::Lost if !win::captured() => self.let_go(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
+            Ev::ImeKey(k) => self.ime_key(k),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -1260,6 +1261,12 @@ impl App {
                 return self.press_focus(false);
             }
             VK_APPS | VK_F10 if (k == VK_APPS || shift) && !menu => return self.press_focus(true),
+            _ if menu && !letters && !ctrl && !win::held(VK_MENU) && !win::held(VK_LWIN) && !win::held(VK_RWIN) && (b'A' as u16..=b'Z' as u16).contains(&k.0) => {
+                if self.menu_shortcut(k.0 as u8 as char) {
+                    self.key_used = true;
+                    return;
+                }
+            }
             _ => {}
         }
         if let (Some(f), None) = (self.st.field, self.focus) {
@@ -1389,6 +1396,33 @@ impl App {
         let begins = |p: &&Place| s.page.spot(**p).is_some_and(|s| s.label.chars().next().is_some_and(|c| c.to_uppercase().next() == Some(l)));
         if let Some(p) = order[from..].iter().chain(&order[..from]).find(begins).copied() {
             self.focus_on(n, Slot::Menu, p);
+        }
+    }
+    /// Runs an explicit menu accelerator (such as Win+X / Power menu shortcuts) immediately.
+    fn menu_shortcut(&mut self, key: char) -> bool {
+        let Some(m) = self.shown.menu.clone() else { return false };
+        let What::Menu(menu) = &m.what else { return false };
+        let Some(s) = self.screen(m.monitor) else { return false };
+        let ctx = s.ctx;
+        let Some((label, act)) = crate::views::menu::shortcut(&self.st, ctx, menu, key) else { return false };
+        let r = s.surface(Slot::Menu).and_then(|f| f.page.out.spots.iter().find(|sp| sp.label == label).map(|sp| sp.r.offset(f.rect.x, f.rect.y))).unwrap_or(m.from);
+        let (x, y) = if r.w > 0.0 { (r.x, r.bottom()) } else { (m.from.x, m.from.y) };
+        self.act(act, At { monitor: m.monitor, slot: Slot::Menu, from: r, x, y });
+        true
+    }
+    /// Handles menu accelerator keys even while an IME (such as Korean) is active.
+    fn ime_key(&mut self, k: u16) {
+        if self.shown.menu.is_none() || win::held(VK_CONTROL) || win::held(VK_MENU) || win::held(VK_LWIN) || win::held(VK_RWIN) {
+            return;
+        }
+        if !(b'A' as u16..=b'Z' as u16).contains(&k) {
+            return;
+        }
+        let input = self.shown.menu.as_ref().and_then(|m| self.screen(m.monitor)).map(|s| s.input);
+        if self.menu_shortcut(k as u8 as char) {
+            if let Some(h) = input {
+                win::cancel_ime(h);
+            }
         }
     }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {

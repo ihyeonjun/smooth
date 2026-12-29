@@ -17,6 +17,7 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    key: Option<char>,
 }
 const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
@@ -34,8 +35,9 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, key: None });
+    let ik = |glyph, label: &str, key: char, act| Some(Item { glyph, label: label.into(), act, bad: false, key: Some(key) });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, key: None });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -115,7 +117,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, key: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -157,20 +159,29 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
-            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            let tools = [
+                ("Installed apps", 'F'),
+                ("Power options", 'O'),
+                ("Event Viewer", 'V'),
+                ("About this PC", 'Y'),
+                ("Device Manager", 'M'),
+                ("Network connections", 'W'),
+                ("Disk Management", 'K'),
+                ("Computer Management", 'G'),
+            ];
+            let mut v: Vec<_> = tools.into_iter().filter_map(|(name, key)| search::tool(name).map(|(glyph, label, act)| ik(glyph, label, key, act))).collect();
             v.extend([
-                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
-                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
+                ik(g::CODE, tr("Terminal"), 'I', Act::Terminal(false)),
+                ik(g::SHIELD, tr("Terminal (Admin)"), 'A', Act::Terminal(true)),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
-                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
-                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
-                i(g::WINDOW, tr("Run"), Act::RunDialog),
+                ik(g::SPEED, tr("Task Manager"), 'T', Act::Url(util::system("taskmgr.exe"))),
+                ik(g::SETTINGS, tr("Windows settings"), 'N', Act::Url("ms-settings:".into())),
+                ik(g::FOLDER, tr("File Explorer"), 'E', Act::Url(util::files())),
+                ik(g::SEARCH, tr("Search"), 'S', Act::Open(What::Start)),
+                ik(g::WINDOW, tr("Run"), 'R', Act::RunDialog),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
-                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                ik(g::POWER, tr("Shut down or sign out"), 'U', Act::Open(What::Menu(Menu::Power))),
+                ik(g::HIDE, tr("Show desktop"), 'D', Act::ShowDesktop),
             ]);
             v
         }
@@ -198,15 +209,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             super::settings::at_rest().map(line).into()
         }
         Menu::Power => {
-            let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
+            let mut v = vec![ik(g::LOCK, tr("Lock"), 'L', Act::Session(Session::Lock)), ik(g::MOON, tr("Sleep"), 'S', Act::Session(Session::Sleep))];
             if st.can_hibernate {
-                v.push(i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));
+                v.push(ik(g::HIBERNATE, tr("Hibernate"), 'H', Act::Session(Session::Hibernate)));
             }
             v.extend([
-                i(g::SIGN_OUT, tr("Sign out"), Act::Session(Session::SignOut)),
+                ik(g::SIGN_OUT, tr("Sign out"), 'I', Act::Session(Session::SignOut)),
                 None,
-                i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
-                i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
+                ik(g::RESTART, tr("Restart"), 'R', Act::Session(Session::Restart)),
+                ik(g::POWER, tr("Shut down"), 'U', Act::Session(Session::ShutDown)),
             ]);
             v
         }
@@ -272,16 +283,23 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
     (room / rows as f32).floor().clamp(20.0, ROW)
 }
 
+/// Action for a menu accelerator key (e.g. Win+X shortcuts), if the menu defines one.
+pub fn shortcut(st: &State, ctx: Ctx, m: &Menu, key: char) -> Option<(String, Act)> {
+    let key = key.to_ascii_uppercase();
+    items(st, ctx, m).into_iter().flatten().find(|item| item.key == Some(key)).map(|item| (item.label, item.act))
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     if *m == Menu::Letters {
         let n = crate::views::start::letters(st).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);
+    let extra = if v.iter().flatten().any(|i| i.key.is_some()) { 26.0 } else { 0.0 };
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
     let row = row_height(ctx, &v);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + 68.0 + extra, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
@@ -311,6 +329,43 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if let Some(k) = i.key {
+            let mut buf = [0u8; 4];
+            ui.right(k.encode_utf8(&mut buf), q.cut_right(18.0), 11.5, 600, c.faint);
+            q.cut_right(8.0);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn system_and_power_menus_have_unique_shortcuts() {
+        let look = util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        st.can_hibernate = true;
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        for m in [Menu::System, Menu::Power] {
+            let list = items(&st, ctx, &m);
+            let mut seen = HashSet::new();
+            for item in list.into_iter().flatten() {
+                let k = item.key.expect("every Win+X / Power menu entry should have a shortcut");
+                assert!(seen.insert(k), "duplicate shortcut {k} in {m:?}");
+            }
+        }
+        assert!(matches!(shortcut(&st, ctx, &Menu::System, 'i').map(|x| x.1), Some(Act::Terminal(false))));
+        assert!(matches!(shortcut(&st, ctx, &Menu::System, 'A').map(|x| x.1), Some(Act::Terminal(true))));
+        assert!(matches!(shortcut(&st, ctx, &Menu::System, 'r').map(|x| x.1), Some(Act::RunDialog)));
+        assert!(matches!(shortcut(&st, ctx, &Menu::System, 'u').map(|x| x.1), Some(Act::Open(What::Menu(Menu::Power)))));
+        assert!(matches!(shortcut(&st, ctx, &Menu::System, 'd').map(|x| x.1), Some(Act::ShowDesktop)));
+        assert!(matches!(shortcut(&st, ctx, &Menu::Power, 'u').map(|x| x.1), Some(Act::Session(Session::ShutDown))));
+        assert!(matches!(shortcut(&st, ctx, &Menu::Power, 'r').map(|x| x.1), Some(Act::Session(Session::Restart))));
+        assert!(matches!(shortcut(&st, ctx, &Menu::Power, 'h').map(|x| x.1), Some(Act::Session(Session::Hibernate))));
+        st.can_hibernate = false;
+        assert!(shortcut(&st, ctx, &Menu::Power, 'h').is_none());
     }
 }
