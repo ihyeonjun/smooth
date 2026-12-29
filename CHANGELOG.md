@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.1c
+
+Based on upstream Smooth **0.7.1**, with custom additions:
+
+- AI limits: added native **Antigravity CLI** (`agy.exe usage --json`) background polling showing Gemini Session and Week limits, with a toggle under Settings → AI limits.
+- System tools (`Win + X`) and Power menu: added Windows 11-style keyboard shortcut keys (`I`, `A`, `T`, `E`, `N`, `R`, `U` → `L`/`S`/`H`/`I`/`R`/`U`, etc.) with key hints, working in both English and Korean IME input modes.
+- Updates: pointed release checks to `ihyeonjun/smooth` using the custom `vX.Y.Zc` version format.
+
 ## 0.7.1
 
 ### Fixed
