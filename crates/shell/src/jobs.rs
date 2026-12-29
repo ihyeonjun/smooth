@@ -15,7 +15,9 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -558,6 +560,8 @@ pub struct Found {
     pub orca: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
+    /// The Antigravity CLI (`agy.exe`) is installed on this PC.
+    pub antigravity: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
     /// GitHub Copilot has been used on this PC, and OpenCode.
@@ -595,6 +599,13 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
                 ask::forget(who);
             }
         }
+        if cfg.antigravity {
+            if let Some(exe) = antigravity_exe() {
+                new |= antigravity_poll(&exe);
+            }
+        } else {
+            antigravity_forget();
+        }
         if new {
             link.send(Msg::MoreLimits);
         }
@@ -631,11 +642,16 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
     t3.retain(|p| p.seen > newest - 86400);
     let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
+    let antigravity = antigravity_exe().is_some();
+    if cfg.antigravity {
+        all.extend(antigravity_known());
+    }
     let mut found = Found {
         codex_since,
         t3: files.map(|_| t3.len()),
         orca: orca.as_ref().map(Vec::len),
         claude,
+        antigravity,
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
@@ -776,6 +792,80 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     });
     *kept = Some((seen, plan.clone()));
     plan
+}
+
+/// Where the Antigravity CLI (`agy.exe`) lives on this PC.
+fn antigravity_exe() -> Option<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = PathBuf::from(local).join("agy").join("bin").join("agy.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join("agy.exe")).find(|p| p.is_file())
+}
+struct AgyCache {
+    plan: Option<Plan>,
+    at: Option<Instant>,
+    busy: bool,
+}
+static AGY: Mutex<AgyCache> = Mutex::new(AgyCache { plan: None, at: None, busy: false });
+fn antigravity_known() -> Option<Plan> {
+    AGY.lock().unwrap().plan.clone()
+}
+fn antigravity_forget() {
+    let mut k = AGY.lock().unwrap();
+    k.at = None;
+    k.plan = None;
+}
+/// Runs `agy.exe usage --json` without flashing a console window, cached for three minutes.
+/// Returns `true` when new limits were fetched.
+fn antigravity_poll(exe: &Path) -> bool {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const REFRESH_SECS: u64 = 180;
+    const TIMEOUT_SECS: u64 = 15;
+    {
+        let mut k = AGY.lock().unwrap();
+        if k.busy || k.at.is_some_and(|t| t.elapsed().as_secs() < REFRESH_SECS) {
+            return false;
+        }
+        k.busy = true;
+    }
+    let fresh = run_agy(exe, CREATE_NO_WINDOW, Duration::from_secs(TIMEOUT_SECS)).and_then(|out| usage::antigravity(&out, os::util::now()));
+    let mut k = AGY.lock().unwrap();
+    k.busy = false;
+    k.at = Some(Instant::now());
+    if let Some(p) = fresh {
+        let changed = k.plan.as_ref() != Some(&p);
+        k.plan = Some(p);
+        return changed;
+    }
+    false
+}
+fn run_agy(exe: &Path, flags: u32, timeout: Duration) -> Option<String> {
+    use std::io::Read;
+    let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(flags).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        s
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    status.filter(|s| s.success()).map(|_| out)
 }
 
 static LOOK: AtomicU64 = AtomicU64::new(0);
