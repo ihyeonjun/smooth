@@ -319,7 +319,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    let app = plan_app(&st.apps, &p.maker);
     let icon = h.cut_left(22.0);
     match app {
         Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
@@ -369,6 +369,18 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
+}
+
+/// Finds the installed app whose icon represents an AI service maker (by display name, AppID token, or known alias).
+fn plan_app<'a>(apps: &'a [smooth_platform::apps::App], maker: &str) -> Option<&'a smooth_platform::apps::App> {
+    if maker.is_empty() {
+        return None;
+    }
+    apps.iter()
+        .find(|a| a.name.eq_ignore_ascii_case(maker))
+        .or_else(|| apps.iter().find(|a| a.name.starts_with(maker)))
+        .or_else(|| apps.iter().find(|a| a.id.split(['.', '_', '-', '!', '\\', '/', ' ']).any(|tok| tok.eq_ignore_ascii_case(maker))))
+        .or_else(|| maker.eq_ignore_ascii_case("Codex").then(|| apps.iter().find(|a| a.name.eq_ignore_ascii_case("ChatGPT"))).flatten())
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {
@@ -710,5 +722,23 @@ mod tests {
             source: None,
         });
         assert!(shown(&st).is_empty());
+    }
+
+    #[test]
+    fn plan_app_matches_codex_by_appid_and_alias() {
+        let app = |id: &str, name: &str| smooth_platform::apps::App {
+            id: id.into(),
+            name: name.into(),
+            target: String::new(),
+            shared: false,
+            place: String::new(),
+            folder: String::new(),
+            remove: Default::default(),
+        };
+        let apps = [app("OpenAI.Codex_2p2nqsd0c76g0!App", "ChatGPT"), app("Claude_pzs8sxrjxfjjc!Claude", "Claude")];
+        assert_eq!(plan_app(&apps, "Codex").map(|a| a.id.as_str()), Some("OpenAI.Codex_2p2nqsd0c76g0!App"));
+        assert_eq!(plan_app(&apps, "Claude").map(|a| a.id.as_str()), Some("Claude_pzs8sxrjxfjjc!Claude"));
+        let chatgpt_only = [app("OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!App", "ChatGPT")];
+        assert_eq!(plan_app(&chatgpt_only, "Codex").map(|a| a.id.as_str()), Some("OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!App"));
     }
 }
