@@ -227,6 +227,69 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+/// What `agy usage --json` reports for the signed-in Antigravity account.
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let trimmed = json.trim();
+    let v: Value = serde_json::from_str(trimmed).or_else(|_| trimmed.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or(()).and_then(|l| serde_json::from_str(l).map_err(|_| ()))).ok()?;
+    if v.get("status").and_then(Value::as_str).is_some_and(|s| !s.eq_ignore_ascii_case("SUCCESS")) {
+        return None;
+    }
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let short_group = |name: &str| -> String {
+        let name = name.trim();
+        if name.eq_ignore_ascii_case("Gemini Models") {
+            "Gemini".into()
+        } else if name.eq_ignore_ascii_case("Claude and GPT models") {
+            "Claude/GPT".into()
+        } else if let Some(prefix) = name.strip_suffix(" Models").or_else(|| name.strip_suffix(" models")) {
+            prefix.trim().into()
+        } else {
+            name.into()
+        }
+    };
+    let parsed_groups: Vec<(String, Vec<(Window, String)>)> = groups
+        .iter()
+        .filter_map(|g| {
+            let group_name = short_group(g.get("name").and_then(Value::as_str).unwrap_or_default());
+            let mut items: Vec<(Window, String)> = g
+                .get("buckets")?
+                .as_array()?
+                .iter()
+                .filter_map(|b| {
+                    let rem = num(b, &["remaining_fraction"])?;
+                    let used = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32;
+                    if !used.is_finite() {
+                        return None;
+                    }
+                    let kind = b.get("window").and_then(Value::as_str).unwrap_or_default();
+                    let (length, suffix) = match kind {
+                        "5h" => (5 * 3600, "5h"),
+                        "weekly" => (7 * DAY, "7d"),
+                        "daily" => (DAY, "1d"),
+                        "monthly" => (30 * DAY, "30d"),
+                        other => (0, if !other.is_empty() { other } else { b.get("name").and_then(Value::as_str).unwrap_or_default() }),
+                    };
+                    let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+                    Some((Window { label: String::new(), used, resets_at, length }, suffix.to_string()))
+                })
+                .collect();
+            items.sort_by_key(|(w, _)| if w.length == 0 { i64::MAX } else { w.length });
+            (!items.is_empty()).then_some((group_name, items))
+        })
+        .collect();
+    let multi = parsed_groups.len() > 1;
+    let mut windows = vec![];
+    for (group_name, items) in parsed_groups {
+        for (mut w, suffix) in items {
+            if multi && !group_name.is_empty() {
+                w.label = if suffix.is_empty() { group_name.clone() } else { format!("{group_name} · {suffix}") };
+            }
+            windows.push(w);
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 })
+}
+
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -479,6 +542,42 @@ mod tests {
         assert_eq!(plan.windows, [win(91.0, 0, 18000), win(53.0, 900, 7 * DAY)]);
         assert_eq!(plan.windows[0].current(1000).used, 91.0);
         assert_eq!(plan.windows[0].runs_out(100), None);
+    }
+    #[test]
+    fn reads_antigravity() {
+        let json = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.97,"reset_time":"1970-01-08T00:00:00Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"1970-01-01T05:00:00Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+                {"id":"3p-5h","window":"5h","remaining_fraction":0.5}
+            ]}
+        ]}}}"#;
+        let p = antigravity(json, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 100));
+        assert_eq!(p.windows.len(), 4);
+        assert_eq!((p.windows[0].label.as_str(), p.windows[0].used.round() as i32, p.windows[0].resets_at, p.windows[0].length), ("Gemini · 5h", 25, 5 * 3600, 5 * 3600));
+        assert_eq!((p.windows[1].label.as_str(), p.windows[1].used.round() as i32, p.windows[1].resets_at, p.windows[1].length), ("Gemini · 7d", 3, 7 * DAY, 7 * DAY));
+        assert_eq!((p.windows[2].label.as_str(), p.windows[2].used.round() as i32, p.windows[2].resets_at), ("Claude/GPT · 5h", 50, 0));
+        assert_eq!((p.windows[3].label.as_str(), p.windows[3].used.round() as i32, p.windows[3].resets_at), ("Claude/GPT · 7d", 0, 0));
+        assert_eq!(p.main(Number::Fullest, 100).unwrap().label, "Claude/GPT · 5h");
+
+        let single = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.8},{"window":"5h","remaining_fraction":0.6}]}]}}}"#;
+        let s = antigravity(single, 10).unwrap();
+        assert_eq!((s.windows[0].label.as_str(), s.windows[0].used.round() as i32), ("", 40));
+        assert_eq!((s.windows[1].label.as_str(), s.windows[1].used.round() as i32), ("", 20));
+
+        for bad in [
+            "",
+            "{}",
+            r#"{"status":"ERROR","command":{"data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}"#,
+            r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#,
+            r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":"NaN"}]}]}}}"#,
+        ] {
+            assert_eq!(antigravity(bad, 0), None, "{bad}");
+        }
     }
     #[test]
     fn says_it_once() {

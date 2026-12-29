@@ -832,6 +832,11 @@ fn ai(l: &mut List) {
     ways.retain(|w| w.1 != Claude::App || st.found.claude);
     l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
     l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+    if st.found.antigravity {
+        l.toggle("Antigravity", tr("Reads your limits from the Antigravity CLI"), cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+    } else {
+        l.row("Antigravity", tr("Antigravity CLI is not on this computer"), 0.0);
+    }
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {

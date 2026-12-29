@@ -767,3 +767,5 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Reads your limits from the Antigravity CLI = Считывает лимиты из Antigravity CLI
+Antigravity CLI is not on this computer = На этом компьютере нет Antigravity CLI

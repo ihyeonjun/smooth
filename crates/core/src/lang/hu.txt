@@ -768,3 +768,5 @@ km/h = km/h
 10 s = 10 mp
 20 s = 20 mp
 Auto = Auto
+Reads your limits from the Antigravity CLI = A limiteket az Antigravity CLI-ből olvassa
+Antigravity CLI is not on this computer = Az Antigravity CLI nincs ezen a számítógépen

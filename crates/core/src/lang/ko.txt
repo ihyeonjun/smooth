@@ -768,3 +768,5 @@ km/h = km/h
 10 s = 10초
 20 s = 20초
 Auto = 자동
+Reads your limits from the Antigravity CLI = Antigravity CLI에서 사용 한도를 읽습니다
+Antigravity CLI is not on this computer = 이 컴퓨터에 Antigravity CLI가 없습니다
