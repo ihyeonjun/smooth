@@ -17,6 +17,9 @@ pub(super) fn plans(v: &Value, from: &str, seen: i64) -> Vec<Plan> {
     if let Some(groups) = v.pointer("/command/data/groups").and_then(Value::as_array) {
         return groups.iter().filter_map(|g| antigravity(g, from, seen)).collect();
     }
+    if let Some(plan) = super::grok_value(v, &format!("{from}#Grok"), seen) {
+        return vec![plan];
+    }
     let router = |d: &Value| account("OpenRouter", Money::new(num(d, &["total_credits"])? - num(d, &["total_usage"])?, "USD"));
     v.get("data").and_then(router).into_iter().collect()
 }

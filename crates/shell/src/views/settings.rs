@@ -481,9 +481,23 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => {
-            &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.antigravity", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "ai.order"]
-        }
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.antigravity",
+            "ai.grok",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+            "ai.order",
+        ],
         Page::Feeds => &["weather.units", "weather.air", "feeds.disabled_plugins"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1253,6 +1267,10 @@ fn ai(l: &mut List) {
     if st.found.antigravity || cfg.ai.antigravity {
         let sub = if st.found.antigravity && cfg.ai.antigravity { tr("Starts it for a moment now and then. That costs nothing from the limit") } else { tr("Nothing is read") };
         l.toggle("Antigravity", sub, cfg.ai.antigravity, |c| c.ai.antigravity ^= true);
+    }
+    if st.found.grok || cfg.ai.grok {
+        let sub = if st.found.grok && cfg.ai.grok { tr("Starts it for a moment now and then. That costs nothing from the limit") } else { tr("Nothing is read") };
+        l.toggle("Grok", sub, cfg.ai.grok, |c| c.ai.grok ^= true);
     }
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

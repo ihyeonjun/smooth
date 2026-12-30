@@ -608,6 +608,8 @@ pub struct Found {
     pub claude: bool,
     /// The Antigravity CLI (`agy.exe`) is installed on this PC.
     pub antigravity: bool,
+    /// The Grok Build CLI (`grok.exe`) is installed on this PC.
+    pub grok: bool,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
     /// GitHub Copilot has been used on this PC, and OpenCode.
@@ -647,10 +649,17 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
         }
         if cfg.antigravity {
             if let Some(exe) = antigravity_exe() {
-                new |= antigravity_poll(&exe);
+                new |= cli_poll(&AGY, &exe, usage::antigravity);
             }
         } else {
-            antigravity_forget();
+            cli_forget(&AGY);
+        }
+        if cfg.grok {
+            if let Some(exe) = grok_exe() {
+                new |= cli_poll(&GROK, &exe, usage::grok);
+            }
+        } else {
+            cli_forget(&GROK);
         }
         if new {
             link.send(Msg::MoreLimits);
@@ -690,7 +699,11 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
     let antigravity = antigravity_exe().is_some();
     if cfg.antigravity {
-        all.extend(antigravity_known());
+        all.extend(cli_known(&AGY));
+    }
+    let grok = grok_exe().is_some();
+    if cfg.grok {
+        all.extend(cli_known(&GROK));
     }
     let mut found = Found {
         codex_since,
@@ -698,6 +711,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         orca: orca.as_ref().map(Vec::len),
         claude,
         antigravity,
+        grok,
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
@@ -848,38 +862,57 @@ fn antigravity_exe() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join("agy.exe")).find(|p| p.is_file())
+    find_on_path("agy.exe")
 }
-struct AgyCache {
+/// Where the Grok Build CLI (`grok.exe`) lives on this PC.
+fn grok_exe() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(home).join(".grok").join("bin").join("grok.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    find_on_path("grok.exe")
+}
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+struct CliCache {
     plan: Option<Plan>,
     at: Option<Instant>,
     busy: bool,
 }
-static AGY: Mutex<AgyCache> = Mutex::new(AgyCache { plan: None, at: None, busy: false });
-fn antigravity_known() -> Option<Plan> {
-    AGY.lock().unwrap().plan.clone()
+impl CliCache {
+    const fn new() -> Self {
+        Self { plan: None, at: None, busy: false }
+    }
 }
-fn antigravity_forget() {
-    let mut k = AGY.lock().unwrap();
+static AGY: Mutex<CliCache> = Mutex::new(CliCache::new());
+static GROK: Mutex<CliCache> = Mutex::new(CliCache::new());
+fn cli_known(cache: &Mutex<CliCache>) -> Option<Plan> {
+    cache.lock().unwrap().plan.clone()
+}
+fn cli_forget(cache: &Mutex<CliCache>) {
+    let mut k = cache.lock().unwrap();
     k.at = None;
     k.plan = None;
 }
-/// Runs `agy.exe usage --json` without flashing a console window, cached for three minutes.
+/// Runs `<exe> usage --json` without flashing a console window, cached for three minutes.
 /// Returns `true` when new limits were fetched.
-fn antigravity_poll(exe: &Path) -> bool {
+fn cli_poll(cache: &Mutex<CliCache>, exe: &Path, parse: fn(&str, i64) -> Option<Plan>) -> bool {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const REFRESH_SECS: u64 = 180;
     const TIMEOUT_SECS: u64 = 15;
     {
-        let mut k = AGY.lock().unwrap();
+        let mut k = cache.lock().unwrap();
         if k.busy || k.at.is_some_and(|t| t.elapsed().as_secs() < REFRESH_SECS) {
             return false;
         }
         k.busy = true;
     }
-    let fresh = run_agy(exe, CREATE_NO_WINDOW, Duration::from_secs(TIMEOUT_SECS)).and_then(|out| usage::antigravity(&out, os::util::now()));
-    let mut k = AGY.lock().unwrap();
+    let fresh = run_usage_cli(exe, CREATE_NO_WINDOW, Duration::from_secs(TIMEOUT_SECS)).and_then(|out| parse(&out, os::util::now()));
+    let mut k = cache.lock().unwrap();
     k.busy = false;
     k.at = Some(Instant::now());
     if let Some(p) = fresh {
@@ -889,7 +922,7 @@ fn antigravity_poll(exe: &Path) -> bool {
     }
     false
 }
-fn run_agy(exe: &Path, flags: u32, timeout: Duration) -> Option<String> {
+fn run_usage_cli(exe: &Path, flags: u32, timeout: Duration) -> Option<String> {
     use std::io::Read;
     let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(flags).spawn().ok()?;
     let mut stdout = child.stdout.take()?;

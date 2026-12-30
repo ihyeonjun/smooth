@@ -143,14 +143,15 @@ pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
     out
 }
 
-/// Claude, Codex and Antigravity first, accounts of one service together, and otherwise the way they were found.
+/// Claude, Codex, Antigravity and Grok first, accounts of one service together, and otherwise the way they were found.
 pub fn in_order(mut all: Vec<Plan>) -> Vec<Plan> {
     let makers: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
     all.sort_by_key(|p| match p.maker.as_str() {
         "Claude" => 0,
         "Codex" => 1,
         "Antigravity" => 2,
-        m => 3 + makers.iter().position(|x| x == m).unwrap_or(0),
+        "Grok" => 3,
+        m => 4 + makers.iter().position(|x| x == m).unwrap_or(0),
     });
     all
 }
@@ -338,6 +339,40 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
         .collect();
     windows.sort_by_key(|w| if w.length == 0 { i64::MAX } else { w.length });
     (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
+}
+
+/// What `grok usage --json` reports for the signed-in Grok Build account.
+pub fn grok(json: &str, seen: i64) -> Option<Plan> {
+    let trimmed = json.trim();
+    let v: Value = serde_json::from_str(trimmed).or_else(|_| trimmed.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or(()).and_then(|l| serde_json::from_str(l).map_err(|_| ()))).ok()?;
+    grok_value(&v, "grok", seen)
+}
+
+pub(super) fn grok_value(v: &Value, id: &str, seen: i64) -> Option<Plan> {
+    if !v.get("status").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("ok")) {
+        return None;
+    }
+    let mut windows = vec![];
+    let resets_at = v.get("resetsAt").and_then(moment).unwrap_or(0);
+    if let Some(used) = num(v, &["usedPercent"]).map(|u| u.clamp(0.0, 100.0) as f32).filter(|u| u.is_finite()) {
+        let length = match v.get("period").and_then(Value::as_str).unwrap_or_default() {
+            "weekly" => 7 * DAY,
+            "monthly" => 30 * DAY,
+            "daily" => DAY,
+            "5h" => 5 * 3600,
+            _ => 0,
+        };
+        windows.push(Window { label: String::new(), used, resets_at, length, worth: None });
+    }
+    if let Some(payg) = v.get("payAsYouGo").filter(|p| p.get("mode").and_then(Value::as_str).is_some_and(|m| m.eq_ignore_ascii_case("limited"))) {
+        if let (Some(used_cents), Some(limit_cents)) = (num(payg, &["usedCents"]), num(payg, &["limitCents"]).filter(|m| *m > 0.0)) {
+            let used = ((used_cents / limit_cents) * 100.0).clamp(0.0, 100.0) as f32;
+            if used.is_finite() {
+                windows.push(Window { label: "Extra".into(), used, resets_at, length: 30 * DAY, worth: Money::new(limit_cents / 100.0, "USD") });
+            }
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: id.into(), name: "Grok".into(), maker: "Grok".into(), windows, seen, ..Default::default() })
 }
 
 /// One of the files in which T3 Code keeps what it knows about a provider.
@@ -788,6 +823,45 @@ mod tests {
             r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":"NaN"}]}]}}}"#,
         ] {
             assert_eq!(antigravity(bad, 0), None, "{bad}");
+        }
+    }
+    #[test]
+    fn reads_grok_usage() {
+        let json = r#"{
+            "status": "ok",
+            "plan": "Plus",
+            "period": "weekly",
+            "usedPercent": 0.09615384615384616,
+            "resetsAt": "2027-01-03T14:18:02Z",
+            "payAsYouGo": { "mode": "unlimited", "usedCents": 0 },
+            "partialFailure": null
+        }"#;
+        let p = grok(json, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("grok", "Grok", "Grok", 100));
+        assert_eq!(p.windows.len(), 1);
+        assert_eq!(p.windows[0].label, "");
+        assert!((p.windows[0].used - 0.09615385).abs() < 1e-4);
+        assert_eq!(p.windows[0].length, 7 * DAY);
+        assert!(p.windows[0].resets_at > 1_790_000_000);
+
+        let limited = r#"{
+            "status": "ok",
+            "plan": "Pro",
+            "period": "monthly",
+            "usedPercent": 42.5,
+            "resetsAt": "2026-06-08T00:00:00Z",
+            "payAsYouGo": { "mode": "limited", "usedCents": 250, "limitCents": 1000 },
+            "partialFailure": null
+        }"#;
+        let p = grok(limited, 200).unwrap();
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!((p.windows[0].used, p.windows[0].length), (42.5, 30 * DAY));
+        assert_eq!((p.windows[1].label.as_str(), p.windows[1].used, p.windows[1].worth.as_ref().map(|m| m.amount)), ("Extra", 25.0, Some(10.0)));
+
+        for bad in
+            ["", "{}", r#"{"status":"managedByTeam"}"#, r#"{"status":"apiKey"}"#, r#"{"status":"noBillingData"}"#, r#"{"status":"ok","plan":null,"period":null,"usedPercent":null,"resetsAt":null}"#]
+        {
+            assert_eq!(grok(bad, 0), None, "{bad}");
         }
     }
     #[test]

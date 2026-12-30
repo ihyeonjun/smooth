@@ -1069,6 +1069,8 @@ pub struct Ai {
     pub orca: bool,
     /// Read what the Antigravity CLI reports.
     pub antigravity: bool,
+    /// Read what the Grok CLI reports.
+    pub grok: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1326,6 +1328,7 @@ impl Default for Ai {
             ask_codex: false,
             orca: false,
             antigravity: true,
+            grok: true,
             sources: vec![],
             number: Number::Fullest,
             both: false,
