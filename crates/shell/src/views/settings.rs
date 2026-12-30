@@ -208,29 +208,6 @@ impl List<'_, '_, '_> {
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         self.choose(title, sub, &items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect::<Vec<_>>());
     }
-    /// Same as `pick`, with a draggable row behind the segment controls for reordering.
-    fn pick_drag(&mut self, title: &str, sub: &str, drag_key: String, items: &[Pick]) {
-        let converted: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
-        let texts = converted.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600) + 26.0);
-        let (sum, widest) = texts.fold((0.0, 0.0), |(sum, widest): (f32, f32), w| (sum + w, widest.max(w)));
-        let most = (self.a.w - 2.0 * ROW_PAD) * 0.62;
-        let even = widest * converted.len() as f32;
-        let w = if even <= most { even } else { sum.min(most) };
-        let Some(card) = self.card(title, sub, w) else { return };
-        if self.ui.st.ai_drag.as_deref() == Some(drag_key.as_str()) {
-            let c = self.ui.c;
-            self.ui.wash(card, ROW_RADIUS, c.accent, 0.14);
-            self.ui.p.stroke(card, ROW_RADIUS, 1.8, c.accent);
-        }
-        let s = self.ui.spot(card, title, ROW_RADIUS, Act::None);
-        s.drag = Some(drag_key);
-        s.glow = None;
-        let q = card.inset(ROW_PAD, 0.0);
-        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
-        let from = self.ui.out.spots.len();
-        self.ui.segments(r, &converted);
-        self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
-    }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let texts = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600) + 26.0);
         let (sum, widest) = texts.fold((0.0, 0.0), |(sum, widest): (f32, f32), w| (sum + w, widest.max(w)));
@@ -1289,9 +1266,6 @@ fn ai(l: &mut List) {
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
-        if st.accounts.len() > 1 {
-            l.note(tr("Drag accounts to change their order on the bar and in the panel."));
-        }
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
             let left = match &p.shown(&cfg.ai, utc(st))[..] {
                 [] => p.balance.as_ref().map_or(String::new(), |b| tr("{} left").replace("{}", &b.text())),
@@ -1305,12 +1279,7 @@ fn ai(l: &mut List) {
                     c.ai.accounts.insert(id.clone(), s);
                 })
             };
-            l.pick_drag(
-                &p.name,
-                &sub,
-                format!("ai:{}", p.id),
-                &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))),
-            );
+            l.pick(&p.name, &sub, &[(tr("On the bar"), Showing::Bar), (tr("In the panel"), Showing::Panel), (tr("Hidden"), Showing::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
         }
     }
     l.section(tr("On the bar"));
