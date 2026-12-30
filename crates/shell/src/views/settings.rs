@@ -481,7 +481,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.antigravity", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "ai.order"],
+        Page::Ai => {
+            &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.antigravity", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn", "ai.order"]
+        }
         Page::Feeds => &["weather.units", "weather.air", "feeds.disabled_plugins"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],

@@ -225,11 +225,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
-        Island::Plugins => st
-            .active_plugins()
-            .map(smooth_core::plugin::PluginState::summary)
-            .collect::<Vec<_>>()
-            .join(comma()),
+        Island::Plugins => st.active_plugins().map(smooth_core::plugin::PluginState::summary).collect::<Vec<_>>().join(comma()),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),

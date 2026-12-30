@@ -482,20 +482,11 @@ impl App {
                 let mut inputs = vec![];
                 for inp in &n.actions.inputs {
                     if inp.choices.is_empty() {
-                        let text = if self.st.reply_note == Some(id) || self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-                            self.st.draft(Field::Reply).to_string()
-                        } else {
-                            inp.initial.clone()
-                        };
+                        let text =
+                            if self.st.reply_note == Some(id) || self.st.toast.as_ref().is_some_and(|t| t.note.id == id) { self.st.draft(Field::Reply).to_string() } else { inp.initial.clone() };
                         inputs.push((inp.id.clone(), text));
                     } else {
-                        let chosen = self
-                            .st
-                            .reply_choices
-                            .get(&(id, inp.id.clone()))
-                            .copied()
-                            .or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial))
-                            .unwrap_or(0);
+                        let chosen = self.st.reply_choices.get(&(id, inp.id.clone())).copied().or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial)).unwrap_or(0);
                         if let Some((cid, _)) = inp.choices.get(chosen) {
                             inputs.push((inp.id.clone(), cid.clone()));
                         }

@@ -135,12 +135,7 @@ pub fn draw_actions(ui: &mut Ui, n: &smooth_platform::notify::Note, mut area: Re
     for inp in n.actions.inputs.iter().filter(|i| !i.choices.is_empty()) {
         let row = area.cut_top(30.0);
         area.cut_top(4.0);
-        let cur = st
-            .reply_choices
-            .get(&(n.id, inp.id.clone()))
-            .copied()
-            .or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial))
-            .unwrap_or(0);
+        let cur = st.reply_choices.get(&(n.id, inp.id.clone())).copied().or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial)).unwrap_or(0);
         let next = (cur + 1) % inp.choices.len();
         let cur_label = inp.choices.get(cur).map_or("", |(_, l)| l.as_str());
         let text = if inp.hint.is_empty() { cur_label.to_string() } else { format!("{}: {cur_label}", inp.hint) };

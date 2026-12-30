@@ -299,11 +299,7 @@ impl PluginDef {
                         return None;
                     }
                     let max = vals.iter().copied().fold(0.0_f64, f64::max).max(1.0);
-                    let levels = vals
-                        .into_iter()
-                        .take(10)
-                        .map(|v| if v <= 0.0 { 0 } else { ((v / max) * 4.0).ceil().clamp(1.0, 4.0) as u8 })
-                        .collect();
+                    let levels = vals.into_iter().take(10).map(|v| if v <= 0.0 { 0 } else { ((v / max) * 4.0).ceil().clamp(1.0, 4.0) as u8 }).collect();
                     Some(RenderedPiece::Dots(levels))
                 }
             })
@@ -319,11 +315,7 @@ impl PluginDef {
                     (!v.is_empty()).then_some(RenderedCard::BigNumber { value: v, unit: u })
                 }
                 CardDef::Rows { items } => {
-                    let rows: Vec<_> = items
-                        .iter()
-                        .map(|r| (eval_template(&r.label, data, now), eval_template(&r.value, data, now)))
-                        .filter(|(k, v)| !k.is_empty() || !v.is_empty())
-                        .collect();
+                    let rows: Vec<_> = items.iter().map(|r| (eval_template(&r.label, data, now), eval_template(&r.value, data, now))).filter(|(k, v)| !k.is_empty() || !v.is_empty()).collect();
                     (!rows.is_empty()).then_some(RenderedCard::Rows(rows))
                 }
                 CardDef::Chart { points, label } => {
@@ -341,17 +333,24 @@ impl PluginDef {
                     (!s.is_empty()).then_some(RenderedCard::Note(s))
                 }
                 CardDef::Buttons { items } => {
-                    let btns: Vec<_> = items
-                        .iter()
-                        .map(|b| (eval_template(&b.label, data, now), eval_template(&b.url, data, now)))
-                        .filter(|(l, u)| !l.is_empty() && allowed_button_url(u))
-                        .collect();
+                    let btns: Vec<_> = items.iter().map(|b| (eval_template(&b.label, data, now), eval_template(&b.url, data, now))).filter(|(l, u)| !l.is_empty() && allowed_button_url(u)).collect();
                     (!btns.is_empty()).then_some(RenderedCard::Buttons(btns))
                 }
             })
             .collect();
 
-        PluginState { id: self.id.clone(), name: self.name.clone(), description: self.description.clone(), icon: self.icon.clone(), interval: self.interval, enabled: self.enabled, bar, cards, updated_at: now, error: None }
+        PluginState {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            icon: self.icon.clone(),
+            interval: self.interval,
+            enabled: self.enabled,
+            bar,
+            cards,
+            updated_at: now,
+            error: None,
+        }
     }
 }
 
@@ -394,7 +393,11 @@ fn eval_number(expr: &str, data: &BTreeMap<String, Value>, now: i64) -> Option<f
         eval_template(expr, data, now)
     } else {
         let v = eval_expr(expr, data, now);
-        if v.is_empty() { expr.to_string() } else { v }
+        if v.is_empty() {
+            expr.to_string()
+        } else {
+            v
+        }
     };
     s.trim().trim_end_matches('%').replace(',', "").parse::<f64>().ok()
 }

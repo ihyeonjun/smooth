@@ -485,11 +485,8 @@ pub fn move_maker(order: &mut Vec<String>, current: &[Plan], from_maker: &str, t
     if moved.is_empty() {
         return false;
     }
-    let insert_at = if moving_down {
-        rest.iter().rposition(|id| maker_of(id) == Some(to_maker)).map_or(rest.len(), |i| i + 1)
-    } else {
-        rest.iter().position(|id| maker_of(id) == Some(to_maker)).unwrap_or(0)
-    };
+    let insert_at =
+        if moving_down { rest.iter().rposition(|id| maker_of(id) == Some(to_maker)).map_or(rest.len(), |i| i + 1) } else { rest.iter().position(|id| maker_of(id) == Some(to_maker)).unwrap_or(0) };
     rest.splice(insert_at..insert_at, moved);
     if rest == *order {
         return false;

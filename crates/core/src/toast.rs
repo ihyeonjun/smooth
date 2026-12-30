@@ -156,10 +156,7 @@ impl Actions {
     /// Index of the button that submits the text input (or the first callback button).
     pub fn reply_button(&self) -> Option<usize> {
         let id = self.text_input().map(|i| i.id.as_str())?;
-        self.buttons
-            .iter()
-            .position(|b| b.input.as_deref() == Some(id))
-            .or_else(|| self.buttons.iter().position(|b| matches!(b.target, Target::Tell { .. })))
+        self.buttons.iter().position(|b| b.input.as_deref() == Some(id)).or_else(|| self.buttons.iter().position(|b| matches!(b.target, Target::Tell { .. })))
     }
 }
 

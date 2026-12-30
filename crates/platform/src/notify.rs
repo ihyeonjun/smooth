@@ -307,9 +307,11 @@ mod tests {
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Notifications::*;
 
+    type Activation = (String, String, Vec<(String, String)>);
+
     /// Stands for a program that listens to clicks.
     #[implement(INotificationActivationCallback)]
-    struct Ear(std::sync::mpsc::Sender<(String, String, Vec<(String, String)>)>);
+    struct Ear(std::sync::mpsc::Sender<Activation>);
     impl INotificationActivationCallback_Impl for Ear_Impl {
         fn Activate(&self, app: &PCWSTR, words: &PCWSTR, data: *const NOTIFICATION_USER_INPUT_DATA, count: u32) -> Result<()> {
             let mut inputs = vec![];
@@ -363,7 +365,20 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, actions: Actions::default() };
+        let known = Note {
+            id: 9,
+            app: "Some app".into(),
+            aumid: "Some.App".into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            actions: Actions::default(),
+        };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });

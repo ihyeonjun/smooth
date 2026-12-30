@@ -511,12 +511,7 @@ pub fn tr(en: &'static str) -> &'static str {
 /// The English text behind one that `tr` gave out, or nothing if it is English already.
 pub fn english(shown: &str) -> Option<&'static str> {
     let cur = current();
-    cur.texts()
-        .one
-        .iter()
-        .find(|(_, t)| **t == shown)
-        .map(|(en, _)| *en)
-        .or_else(|| (cur.code == "ko").then(|| EXTRA_KO.iter().find(|(_, v)| *v == shown).map(|(en, _)| *en)).flatten())
+    cur.texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en).or_else(|| (cur.code == "ko").then(|| EXTRA_KO.iter().find(|(_, v)| *v == shown).map(|(en, _)| *en)).flatten())
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {

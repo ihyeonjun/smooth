@@ -49,7 +49,7 @@ pub fn discover() -> Vec<Discovered> {
             }
         }
     }
-    found.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    found.sort_by_key(|a| a.0.to_lowercase());
     found
         .into_iter()
         .map(|(id, file, cwd)| match std::fs::read_to_string(&file) {
@@ -107,15 +107,8 @@ pub fn run(def: &PluginDef, cwd: &Path, now: i64) -> PluginState {
 
 fn run_command(args: &[String], cwd: &Path) -> Result<Value, String> {
     let (program, rest) = args.split_first().ok_or_else(|| "empty command".to_string())?;
-    let mut child = Command::new(program)
-        .args(rest)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let mut child =
+        Command::new(program).args(rest).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().ok_or_else(|| "no stdout".to_string())?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();

@@ -1111,8 +1111,7 @@ impl App {
                 }
             }
             Tick::Plugins => {
-                let active = self.st.cfg.bar.zone(Island::Plugins).is_some()
-                    || matches!(self.panel(), Some(What::Widget(Island::Plugins) | What::Settings(Page::Feeds)));
+                let active = self.st.cfg.bar.zone(Island::Plugins).is_some() || matches!(self.panel(), Some(What::Widget(Island::Plugins) | What::Settings(Page::Feeds)));
                 if active {
                     jobs::plugins(&self.link, self.st.cfg.feeds.disabled_plugins.clone(), self.st.plugins.clone(), false);
                     self.after(Tick::Plugins, 15_000);
@@ -3095,7 +3094,20 @@ impl App {
         if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
             let app = self.st.app_name(id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false, actions: Default::default() });
+            self.toast(notify::Note {
+                id: 0,
+                app: app.clone(),
+                aumid: id.into(),
+                title: app,
+                body,
+                at: util::now(),
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                actions: Default::default(),
+            });
             if let Some(t) = self.st.toast.as_mut().filter(|t| t.note.aumid == id) {
                 t.to = To::Flash;
             }
