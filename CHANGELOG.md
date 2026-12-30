@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.2c
+
+Custom additions on top of **0.7.1c**:
+
+- **Declarative plugins**: drop `plugin.toml` mini-widgets into `%LOCALAPPDATA%\Smooth\plugins` to fetch HTTPS/localhost JSON or run local commands and render bar pieces (`number`, `text`, `dim`, `ring`, `dots`) and popup cards (`big_number`, `rows`, `chart`, `note`, `buttons`). The Plugins island automatically stays hidden from the bar while no plugins are enabled.
+- **Notification inline reply**: reply to actionable notifications directly from Smooth's notification UI without switching windows.
+- **Clipboard transforms**: format and convert copied text right from the clipboard (`Win + V`) — JSON pretty/minify, URL encode/decode, Base64 encode/decode, trim, sort, dedupe, upper/lower case.
+- **AI limits reordering**: drag and drop accounts directly inside the AI limits popup panel to reorder them.
+
 ## 0.7.1c
 
 Based on upstream Smooth **0.7.1**, with custom additions:
