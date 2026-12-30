@@ -809,7 +809,7 @@ pub fn body(ui: &mut Ui, w: &What) {
 }
 
 fn active_plugins(st: &State) -> Vec<&smooth_core::plugin::PluginState> {
-    st.plugins.iter().filter(|p| !st.cfg.feeds.disabled_plugins.contains(&p.id)).collect()
+    st.active_plugins().collect()
 }
 
 fn plugin_card_height(p: &smooth_core::plugin::PluginState) -> f32 {

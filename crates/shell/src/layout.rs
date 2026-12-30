@@ -47,8 +47,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
-    // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // Keep the user's position in the order even when all favourite apps are closed,
+    // and hide empty Tray or Plugins islands until they have something active.
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Plugins) || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
     if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
@@ -159,7 +160,7 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
+    let empty = |i: Island| matches!(i, Island::Tray | Island::Plugins) && st.cfg.bar.edge.turn(bar::size(st, sh, ctx, i)).0 == 0.0;
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
@@ -722,7 +723,40 @@ mod tests {
         assert_eq!(no_room(&st, &sh, ctx), [], "an empty group of tray icons does not count");
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
-        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+        assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && !matches!(i, Island::Tray | Island::Plugins)), "{lost:?}");
+    }
+    #[test]
+    fn plugins_only_appear_when_enabled() {
+        use smooth_core::plugin::{PluginState, RenderedPiece};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let original = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.put(Island::Plugins, Some(Zone::Middle));
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        assert_eq!(no_room(&st, &sh, ctx), []);
+
+        let mut p = PluginState {
+            id: "btc".into(),
+            name: "Bitcoin".into(),
+            description: String::new(),
+            icon: "bolt".into(),
+            interval: 300,
+            enabled: false,
+            bar: vec![RenderedPiece::Number("$90,000".into())],
+            cards: vec![],
+            updated_at: 1,
+            error: None,
+        };
+        st.plugins.push(p.clone());
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+
+        p.enabled = true;
+        st.plugins[0] = p;
+        let shown = islands(&st, &sh, &mut ctx, None);
+        assert!(shown.iter().any(|(i, r)| *i == Island::Plugins && r.w > 0.0));
+
+        st.cfg.feeds.disabled_plugins.push("btc".into());
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
     }
     #[test]
     fn the_bar_keeps_its_distance() {

@@ -565,6 +565,7 @@ pub fn plugins(link: &Link, disabled: Vec<String>, previous: Vec<smooth_core::pl
                             description: def.description,
                             icon: def.icon,
                             interval: def.interval,
+                            enabled: def.enabled,
                             bar: vec![],
                             cards: vec![],
                             updated_at: 0,

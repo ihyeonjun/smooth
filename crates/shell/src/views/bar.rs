@@ -226,9 +226,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Plugins => st
-            .plugins
-            .iter()
-            .filter(|p| !st.cfg.feeds.disabled_plugins.contains(&p.id))
+            .active_plugins()
             .map(smooth_core::plugin::PluginState::summary)
             .collect::<Vec<_>>()
             .join(comma()),
@@ -930,57 +928,51 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Plugins => {
             use smooth_core::plugin::RenderedPiece;
-            let active: Vec<_> = st.plugins.iter().filter(|p| !st.cfg.feeds.disabled_plugins.contains(&p.id)).collect();
+            let active: Vec<_> = st.active_plugins().collect();
             if active.is_empty() {
-                if f.down {
-                    f.add(24.0, |ui, r| ui.p.icon(g::ISLANDS, r, 15.0, c.dim));
-                } else {
-                    f.icon(g::ISLANDS, 14.0, c.dim);
-                    f.gap(7.0);
-                    f.text(tr("Plugins"), 12.5, 400, c.dim);
+                f.x = 0.0;
+                return;
+            }
+            for (pi, p) in active.iter().take(4).enumerate() {
+                if pi > 0 {
+                    f.gap(if f.down { 8.0 } else { 12.0 });
                 }
-            } else {
-                for (pi, p) in active.iter().take(4).enumerate() {
-                    if pi > 0 {
-                        f.gap(if f.down { 8.0 } else { 12.0 });
+                let glyph = plugin_glyph(&p.icon);
+                if p.error.is_some() {
+                    f.icon(glyph, 14.0, c.warn);
+                    if !f.down {
+                        f.gap(5.0);
+                        f.text(&p.name, 12.0, 400, c.dim);
                     }
-                    let glyph = plugin_glyph(&p.icon);
-                    if p.error.is_some() {
-                        f.icon(glyph, 14.0, c.warn);
-                        if !f.down {
-                            f.gap(5.0);
-                            f.text(&p.name, 12.0, 400, c.dim);
+                    continue;
+                }
+                if !p.icon.is_empty() || p.bar.is_empty() {
+                    f.icon(glyph, 14.0, c.dim);
+                    if !p.bar.is_empty() {
+                        f.step(6.0);
+                    }
+                }
+                if p.bar.is_empty() && !f.down {
+                    f.gap(6.0);
+                    f.text(&p.name, 12.5, 400, c.dim);
+                }
+                for (bi, piece) in p.bar.iter().take(4).enumerate() {
+                    if bi > 0 {
+                        f.step(5.0);
+                    }
+                    match piece {
+                        RenderedPiece::Number(s) => f.text(s, 13.0, 600, c.text),
+                        RenderedPiece::Text(s) => f.text(s, 12.5, 400, c.text),
+                        RenderedPiece::Dim(s) => f.text(s, 12.0, 400, c.dim),
+                        RenderedPiece::Ring(v) => {
+                            let v = *v;
+                            f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.0, 2.5, v, c.accent, c.track));
                         }
-                        continue;
-                    }
-                    if !p.icon.is_empty() || p.bar.is_empty() {
-                        f.icon(glyph, 14.0, c.dim);
-                        if !p.bar.is_empty() {
-                            f.step(6.0);
-                        }
-                    }
-                    if p.bar.is_empty() && !f.down {
-                        f.gap(6.0);
-                        f.text(&p.name, 12.5, 400, c.dim);
-                    }
-                    for (bi, piece) in p.bar.iter().take(4).enumerate() {
-                        if bi > 0 {
-                            f.step(5.0);
-                        }
-                        match piece {
-                            RenderedPiece::Number(s) => f.text(s, 13.0, 600, c.text),
-                            RenderedPiece::Text(s) => f.text(s, 12.5, 400, c.text),
-                            RenderedPiece::Dim(s) => f.text(s, 12.0, 400, c.dim),
-                            RenderedPiece::Ring(v) => {
-                                let v = *v;
-                                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.0, 2.5, v, c.accent, c.track));
-                            }
-                            RenderedPiece::Dots(levels) => {
-                                for (di, &lv) in levels.iter().take(7).enumerate() {
-                                    f.add(8.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 2.5, level_color(&c, lv)));
-                                    if di + 1 < levels.len().min(7) {
-                                        f.gap(2.5);
-                                    }
+                        RenderedPiece::Dots(levels) => {
+                            for (di, &lv) in levels.iter().take(7).enumerate() {
+                                f.add(8.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 2.5, level_color(&c, lv)));
+                                if di + 1 < levels.len().min(7) {
+                                    f.gap(2.5);
                                 }
                             }
                         }
@@ -1949,7 +1941,7 @@ mod tests {
             for i in Island::ALL.iter().copied() {
                 let (w, h) = size(&st, &sh, ctx, i);
                 assert_eq!(w, if i == Island::Pill { PILL_H } else { H }, "{i:?}");
-                assert!(h > 0.0 || i == Island::Tray, "{i:?}");
+                assert!(h > 0.0 || matches!(i, Island::Tray | Island::Plugins), "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.

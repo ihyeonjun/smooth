@@ -683,6 +683,9 @@ impl App {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
             }
+            if self.dirty & topic::PLUGINS != 0 && self.panel() == Some(&What::Widget(Island::Plugins)) && self.st.active_plugins().next().is_none() {
+                self.close(!self.soft);
+            }
             self.tell();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);

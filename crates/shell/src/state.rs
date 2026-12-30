@@ -1234,6 +1234,10 @@ impl State {
         let key = self.key(monitor);
         self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
     }
+    /// Plugins enabled both in their `plugin.toml` and in settings.
+    pub fn active_plugins(&self) -> impl Iterator<Item = &PluginState> + '_ {
+        self.plugins.iter().filter(|p| p.enabled && !self.cfg.feeds.disabled_plugins.contains(&p.id))
+    }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
         let all = self.apps_on(monitor);

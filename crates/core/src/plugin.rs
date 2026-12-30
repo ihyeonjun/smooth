@@ -188,6 +188,7 @@ pub struct PluginState {
     pub description: String,
     pub icon: String,
     pub interval: u64,
+    pub enabled: bool,
     pub bar: Vec<RenderedPiece>,
     pub cards: Vec<RenderedCard>,
     pub updated_at: i64,
@@ -196,7 +197,7 @@ pub struct PluginState {
 
 impl PluginState {
     pub fn failed(id: String, name: String, description: String, icon: String, interval: u64, error: String, now: i64) -> Self {
-        Self { id, name, description, icon, interval, bar: vec![], cards: vec![], updated_at: now, error: Some(error) }
+        Self { id, name, description, icon, interval, enabled: true, bar: vec![], cards: vec![], updated_at: now, error: Some(error) }
     }
     /// Plain summary for tooltips and screen readers.
     pub fn summary(&self) -> String {
@@ -350,7 +351,7 @@ impl PluginDef {
             })
             .collect();
 
-        PluginState { id: self.id.clone(), name: self.name.clone(), description: self.description.clone(), icon: self.icon.clone(), interval: self.interval, bar, cards, updated_at: now, error: None }
+        PluginState { id: self.id.clone(), name: self.name.clone(), description: self.description.clone(), icon: self.icon.clone(), interval: self.interval, enabled: self.enabled, bar, cards, updated_at: now, error: None }
     }
 }
 

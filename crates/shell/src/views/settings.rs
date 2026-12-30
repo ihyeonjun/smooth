@@ -1343,7 +1343,7 @@ fn feeds(l: &mut List) {
     l.button(tr("Example plugin"), tr("Creates a sample Bitcoin price widget and puts Plugins on the bar"), tr("Create"), Act::PluginsExample);
     l.button(tr("Reload plugins"), "", tr("Refresh"), Act::PluginsReload);
     for p in &st.plugins {
-        let on = !cfg.feeds.disabled_plugins.contains(&p.id);
+        let on = p.enabled && !cfg.feeds.disabled_plugins.contains(&p.id);
         let sub = match &p.error {
             Some(e) => e.as_str(),
             None if !p.description.is_empty() => p.description.as_str(),
