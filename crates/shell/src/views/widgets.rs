@@ -44,6 +44,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
+            Island::Plugins => (390.0, (PAD * 2.0 + 34.0 + if active_plugins(st).is_empty() { 210.0 } else { plugins_height(st) }).min(max)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
@@ -160,6 +161,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Plugins => plugins_panel(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -771,6 +773,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     if *w == What::Widget(Island::Apps) {
         return more_apps(ui);
     }
+    if *w == What::Widget(Island::Plugins) {
+        return plugins_body(ui);
+    }
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
@@ -783,6 +788,137 @@ pub fn body(ui: &mut Ui, w: &What) {
             }
             let name = smooth_platform::util::file_stem(p);
             ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
+        }
+    }
+}
+
+fn active_plugins(st: &State) -> Vec<&smooth_core::plugin::PluginState> {
+    st.plugins.iter().filter(|p| !st.cfg.feeds.disabled_plugins.contains(&p.id)).collect()
+}
+
+fn plugin_card_height(p: &smooth_core::plugin::PluginState) -> f32 {
+    use smooth_core::plugin::RenderedCard;
+    let mut h = 14.0 + 24.0 + 10.0;
+    if p.error.is_some() {
+        return h + 38.0;
+    }
+    if p.cards.is_empty() {
+        return h + 26.0;
+    }
+    for card in &p.cards {
+        h += match card {
+            RenderedCard::BigNumber { .. } => 44.0,
+            RenderedCard::Rows(r) => r.len() as f32 * 24.0 + 4.0,
+            RenderedCard::Chart { .. } => 96.0,
+            RenderedCard::Note(_) => 34.0,
+            RenderedCard::Buttons(_) => 38.0,
+        };
+    }
+    h + 6.0
+}
+
+fn plugins_height(st: &State) -> f32 {
+    let list = active_plugins(st);
+    list.iter().map(|p| plugin_card_height(p)).sum::<f32>() + list.len().saturating_sub(1) as f32 * GAP
+}
+
+fn plugins_panel(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    ui.icon_button(rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0), g::FOLDER, tr("Open folder"), Act::PluginsFolder).tip = Some(tr("Open folder").into());
+    ui.icon_button(rect(a.right() - 60.0, a.y - 3.0, 30.0, 30.0), g::REFRESH, tr("Refresh"), Act::PluginsReload).tip = Some(tr("Refresh").into());
+    let mut t = rect(a.x, a.y, a.w - 68.0, a.h);
+    title(ui, &mut t, tr("Plugins"), "");
+    a = rect(a.x, t.y, a.w, t.h);
+    let list = active_plugins(st);
+    if list.is_empty() {
+        ui.empty(rect(a.x, a.y, a.w, a.h - 46.0), g::ISLANDS, tr("No plugins yet"), tr("Drop a plugin.toml file in the plugins folder"));
+        let btns = rect(a.x + 12.0, a.bottom() - 36.0, a.w - 24.0, 32.0).columns(2, 8.0);
+        ui.button(btns[0], None, tr("Create example"), Kind::Primary, Act::PluginsExample);
+        ui.button(btns[1], None, tr("Open folder"), Kind::Normal, Act::PluginsFolder);
+        return;
+    }
+    ui.out.body = Some((a, plugins_height(st)));
+}
+
+fn plugins_body(ui: &mut Ui) {
+    use smooth_core::plugin::RenderedCard;
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for (idx, p) in active_plugins(st).into_iter().enumerate() {
+        if idx > 0 {
+            a.cut_top(GAP);
+        }
+        let h = plugin_card_height(p);
+        let card = a.cut_top(h);
+        ui.card(card);
+        let mut inner = card.inset(14.0, 12.0);
+        let mut head = inner.cut_top(22.0);
+        inner.cut_top(6.0);
+        if p.updated_at > 0 && p.error.is_none() {
+            let when = super::home::ago(st, p.updated_at);
+            let w = ui.p.measure(&when, 11.5, 400) + 4.0;
+            ui.right(&when, head.cut_right(w), 11.5, 400, c.faint);
+        }
+        let glyph = plugin_glyph(&p.icon);
+        ui.p.icon(glyph, head.cut_left(20.0), 14.0, if p.error.is_some() { c.warn } else { c.accent });
+        head.cut_left(6.0);
+        ui.text(&p.name, head, 13.5, 600, c.text);
+
+        if let Some(err) = &p.error {
+            ui.p.text(err, inner, smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.warn, wrap: true });
+            continue;
+        }
+        if p.cards.is_empty() {
+            let line = p.summary();
+            ui.text(&line, inner.cut_top(22.0), 13.0, 400, c.dim);
+            continue;
+        }
+        for block in &p.cards {
+            match block {
+                RenderedCard::BigNumber { value, unit } => {
+                    let mut r = inner.cut_top(38.0);
+                    inner.cut_top(6.0);
+                    let vw = ui.p.measure(value, 24.0, 600) + 8.0;
+                    ui.text(value, r.cut_left(vw.min(r.w)), 24.0, 600, c.text);
+                    if !unit.is_empty() && r.w > 12.0 {
+                        ui.text(unit, rect(r.x, r.y + 8.0, r.w, r.h - 8.0), 12.0, 400, c.dim);
+                    }
+                }
+                RenderedCard::Rows(rows) => {
+                    for (k, v) in rows {
+                        let mut r = inner.cut_top(24.0);
+                        let vw = (ui.p.measure(v, 12.5, 600) + 6.0).min(r.w * 0.6);
+                        ui.right(v, r.cut_right(vw), 12.5, 600, c.text);
+                        ui.text(k, r, 12.5, 400, c.dim);
+                    }
+                    inner.cut_top(4.0);
+                }
+                RenderedCard::Chart { label, points, peak } => {
+                    let mut r = inner.cut_top(90.0);
+                    inner.cut_top(6.0);
+                    let mut top = r.cut_top(16.0);
+                    let pw = ui.p.measure(peak, 11.0, 400) + 4.0;
+                    ui.right(peak, top.cut_right(pw), 11.0, 400, c.faint);
+                    if !label.is_empty() {
+                        ui.text(label, top, 11.5, 400, c.dim);
+                    }
+                    ui.plate(r, 10.0, c.well);
+                    ui.p.chart(r.inset(8.0, 10.0), points, 2.0, c.accent, true);
+                }
+                RenderedCard::Note(text) => {
+                    let r = inner.cut_top(30.0);
+                    inner.cut_top(4.0);
+                    ui.p.text(text, r, smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
+                }
+                RenderedCard::Buttons(items) => {
+                    let r = inner.cut_top(32.0);
+                    inner.cut_top(6.0);
+                    let cols = r.columns(items.len().min(3), 6.0);
+                    for ((label, url), b) in items.iter().zip(cols) {
+                        ui.button(b, None, label, Kind::Normal, Act::Url(url.clone()));
+                    }
+                }
+            }
         }
     }
 }

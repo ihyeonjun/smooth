@@ -187,9 +187,32 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
-        if on == Tab::Notes && rows > 0 {
-            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
-            list.cut_bottom(6.0);
+        if on == Tab::Notes {
+            if let Some(n) = st.reply_note.and_then(|id| st.note(id)).filter(|n| !n.actions.is_empty()) {
+                let mut h = 30.0;
+                if n.actions.text_input().is_some() {
+                    h += 36.0;
+                }
+                if n.actions.inputs.iter().any(|i| !i.choices.is_empty()) {
+                    h += 34.0;
+                }
+                let reply_btn = n.actions.text_input().and_then(|_| n.actions.reply_button());
+                if n.actions.buttons.iter().enumerate().any(|(i, _)| Some(i) != reply_btn) {
+                    h += 34.0;
+                }
+                let box_r = list.cut_bottom(h + 14.0);
+                list.cut_bottom(6.0);
+                ui.card(box_r);
+                let mut inner = box_r.inset(10.0, 8.0);
+                let mut head = inner.cut_top(22.0);
+                ui.icon_button(head.cut_right(24.0).center(22.0, 22.0), g::CLOSE, tr("Close"), Act::NoteReply(0));
+                let who = if n.title.is_empty() { &n.app } else { &n.title };
+                ui.text(who, head, 12.0, 600, c.dim);
+                super::note::draw_actions(ui, n, inner);
+            } else if rows > 0 {
+                ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+                list.cut_bottom(6.0);
+            }
         }
         if rows == 0 {
             match on {
@@ -559,6 +582,16 @@ pub fn body(ui: &mut Ui) {
                 } else {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss all"), Act::NotesDismiss(std::iter::once(n.id).chain(row.behind.iter().copied()).collect()));
                 }
+                if !n.actions.is_empty() {
+                    let reply_btn = r.cut_right(28.0).center(26.0, 26.0);
+                    let glyph = if n.actions.text_input().is_some() { g::EDIT } else { g::RIGHT };
+                    let tip = if n.actions.text_input().is_some() { tr("Reply") } else { &n.actions.buttons[0].label };
+                    let on = st.reply_note == Some(n.id);
+                    if on {
+                        ui.chosen(reply_btn, 13.0, 0.22);
+                    }
+                    ui.icon_button(reply_btn, glyph, tip, Act::NoteReply(if on { 0 } else { n.id })).tip = Some(tip.into());
+                }
                 ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
                 ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
@@ -720,7 +753,7 @@ mod tests {
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n)
-            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
+            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, actions: Default::default() })
             .collect()
     }
 

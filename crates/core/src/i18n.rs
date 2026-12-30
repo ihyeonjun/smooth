@@ -464,16 +464,63 @@ pub fn together(s: String) -> String {
     }
 }
 
+/// Extra Korean translations for fork features, kept in code so the 40 upstream locale files stay untouched.
+const EXTRA_KO: &[(&str, &str)] = &[
+    ("Format JSON", "JSON 보기 좋게 펼치기"),
+    ("Minify JSON", "JSON 한 줄로 압축"),
+    ("Decode URL", "URL 한글 풀기"),
+    ("Encode URL", "URL 인코딩"),
+    ("Decode Base64", "Base64 풀기"),
+    ("Encode Base64", "Base64 인코딩"),
+    ("Trim", "여백 정리"),
+    ("Sort lines", "줄 정렬"),
+    ("Remove duplicates", "중복 줄 제거"),
+    ("UPPERCASE", "대문자로"),
+    ("lowercase", "소문자로"),
+    ("Minify", "압축"),
+    ("Sort", "정렬"),
+    ("Dedupe", "중복 제거"),
+    ("Reply", "답장"),
+    ("Send", "보내기"),
+    ("Write a reply", "답장 입력"),
+    ("Plugins", "플러그인"),
+    ("No plugins yet", "아직 플러그인이 없습니다"),
+    ("Drop a plugin.toml file in the plugins folder", "plugins 폴더에 plugin.toml 파일을 넣어보세요"),
+    ("Drop a plugin.toml file in the plugins folder to add custom mini-widgets to the bar.", "plugins 폴더에 plugin.toml 파일을 넣으면 바에 커스텀 미니 위젯을 추가할 수 있습니다."),
+    ("Plugins folder", "플러그인 폴더"),
+    ("Example plugin", "예시 플러그인"),
+    ("Creates a sample Bitcoin price widget and puts Plugins on the bar", "비트코인 시세 예시 위젯을 만들고 바에 플러그인을 표시합니다"),
+    ("Create", "만들기"),
+    ("Create example", "예시 만들기"),
+    ("Reload plugins", "플러그인 다시 불러오기"),
+    ("Example plugin created", "예시 플러그인을 만들었습니다"),
+];
+
 pub fn tr(en: &'static str) -> &'static str {
-    current().texts().one.get(en).copied().unwrap_or(en)
+    let cur = current();
+    if let Some(&v) = cur.texts().one.get(en) {
+        return v;
+    }
+    if cur.code == "ko" {
+        if let Some((_, v)) = EXTRA_KO.iter().find(|(k, _)| *k == en) {
+            return v;
+        }
+    }
+    en
 }
 /// The English text behind one that `tr` gave out, or nothing if it is English already.
 pub fn english(shown: &str) -> Option<&'static str> {
-    current().texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en)
+    let cur = current();
+    cur.texts()
+        .one
+        .iter()
+        .find(|(_, t)| **t == shown)
+        .map(|(en, _)| *en)
+        .or_else(|| (cur.code == "ko").then(|| EXTRA_KO.iter().find(|(_, v)| *v == shown).map(|(en, _)| *en)).flatten())
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
-    LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
+    LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en)) || EXTRA_KO.iter().any(|(k, _)| *k == en)
 }
 
 /// What to understand: English, the language in use, and those the user has a keyboard for.

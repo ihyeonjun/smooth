@@ -13,6 +13,7 @@ use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
+use smooth_core::plugin::PluginState;
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
@@ -185,6 +186,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// Inline reply to a notification.
+    Reply,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -308,6 +311,7 @@ pub enum Act {
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
+    StashTransform(u64, smooth_core::stash::Transform),
     StashPin(u64),
     StashDelete(u64),
     StashClear,
@@ -321,6 +325,12 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    /// Open or close the inline reply/action bar for a notification (`0` closes it).
+    NoteReply(u32),
+    /// Pick an option on a notification's selection input.
+    NoteChoice(u32, String, usize),
+    /// Trigger an action button on a notification.
+    NoteAction(u32, usize),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -396,6 +406,12 @@ pub enum Act {
     /// Ask for a new version now.
     LookForUpdate,
     Update,
+    /// Reload and run `plugin.toml` mini-widgets.
+    PluginsReload,
+    /// Open the plugins folder (creating it if needed).
+    PluginsFolder,
+    /// Write a sample `plugin.toml`, enable the Plugins island, and reload.
+    PluginsExample,
     ColorPicker,
     Quit,
     RestartExplorer,
@@ -695,6 +711,10 @@ pub struct State {
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// The notification whose inline reply / actions are open.
+    pub reply_note: Option<u32>,
+    /// Chosen index for `<input type="selection">` per `(note_id, input_id)`.
+    pub reply_choices: HashMap<(u32, String), usize>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -733,6 +753,8 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    /// Loaded `plugin.toml` mini-widgets and their latest rendered state.
+    pub plugins: Vec<PluginState>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
@@ -907,6 +929,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             unfolded: None,
+            reply_note: None,
+            reply_choices: Default::default(),
             toast: None,
             code: None,
             shot: None,
@@ -934,6 +958,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            plugins: vec![],
             update: Update::default(),
             desktops: Default::default(),
             desks: Default::default(),
@@ -1554,6 +1579,7 @@ pub mod tests {
             click: None,
             source: None,
             asks: false,
+            actions: Default::default(),
             tray: None,
         };
         let balloon = note(0, "Mail", "there", 100);
@@ -1637,8 +1663,20 @@ pub mod tests {
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note =
-            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = |id| os::notify::Note {
+            id,
+            app: String::new(),
+            aumid: String::new(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            actions: Default::default(),
+        };
         st.notes.push(note(1));
         st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
         assert_eq!(st.note(1), Some(&note(1)));
@@ -1670,7 +1708,7 @@ pub mod tests {
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, actions: Default::default() };
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.alerts.card = Corner::TopRight;

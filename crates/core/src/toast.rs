@@ -110,6 +110,175 @@ pub fn face(xml: &str) -> Option<Face> {
 pub fn asks(xml: &str) -> bool {
     head(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|a| s.eq_ignore_ascii_case(a)))
 }
+
+/// A field a notification asks the user to fill in: free text or a list of choices.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Input {
+    pub id: String,
+    pub hint: String,
+    pub initial: String,
+    /// Non-empty for `<input type="selection">`: `(id, label)` pairs.
+    pub choices: Vec<(String, String)>,
+}
+
+/// What an interactive notification button does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Open(String),
+    Tell { args: String, background: bool },
+    Dismiss,
+}
+
+/// A button offered by a notification.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub label: String,
+    /// The input this button submits, when `hint-inputId` is set.
+    pub input: Option<String>,
+    pub target: Target,
+}
+
+/// Interactive inputs and buttons parsed from `<actions>` in a toast payload.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Actions {
+    pub inputs: Vec<Input>,
+    pub buttons: Vec<Action>,
+}
+
+impl Actions {
+    pub fn is_empty(&self) -> bool {
+        self.buttons.is_empty()
+    }
+    /// First text input (for inline replies), if any.
+    pub fn text_input(&self) -> Option<&Input> {
+        self.inputs.iter().find(|i| i.choices.is_empty())
+    }
+    /// Index of the button that submits the text input (or the first callback button).
+    pub fn reply_button(&self) -> Option<usize> {
+        let id = self.text_input().map(|i| i.id.as_str())?;
+        self.buttons
+            .iter()
+            .position(|b| b.input.as_deref() == Some(id))
+            .or_else(|| self.buttons.iter().position(|b| matches!(b.target, Target::Tell { .. })))
+    }
+}
+
+/// Parse `<actions>` from toast XML into inputs and buttons.
+pub fn actions(xml: &str, values: &[(String, String)]) -> Actions {
+    let Some(start) = xml.find("<actions") else {
+        return Actions::default();
+    };
+    let rest = &xml[start + 8..];
+    let Some(tag_end) = end_of_tag(rest) else {
+        return Actions::default();
+    };
+    if rest[..tag_end].ends_with('/') {
+        return Actions::default();
+    }
+    let body = &rest[tag_end + 1..];
+    let body = body.split_once("</actions").map_or(body, |(b, _)| b);
+
+    let resolve = |raw: String| -> String {
+        let trimmed = raw.trim();
+        value(trimmed, values).map_or(raw, str::to_string)
+    };
+
+    let mut out = Actions::default();
+    let mut scan = body;
+    while let Some(i) = scan.find('<') {
+        scan = &scan[i + 1..];
+        if let Some((b, end)) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")].iter().find_map(|(s, e)| Some((scan.strip_prefix(s)?, e))) {
+            let Some((_, tail)) = b.split_once(end) else { break };
+            scan = tail;
+            continue;
+        }
+        let Some(end) = end_of_tag(scan) else { break };
+        let (tag, after) = (&scan[..end], &scan[end + 1..]);
+        scan = after;
+        let self_closing = tag.ends_with('/');
+
+        if let Some(rest_tag) = tag.strip_prefix("input").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+            if out.inputs.len() >= 5 {
+                continue;
+            }
+            let Some(id) = attr(rest_tag, "id").filter(|s| !s.is_empty() && s.len() <= 128) else {
+                continue;
+            };
+            if out.inputs.iter().any(|x| x.id == id) {
+                continue;
+            }
+            let kind = attr(rest_tag, "type").unwrap_or_default().to_ascii_lowercase();
+            let hint = attr(rest_tag, "placeHolderContent").or_else(|| attr(rest_tag, "title")).map(resolve).unwrap_or_default();
+            let mut initial = attr(rest_tag, "defaultInput").map(resolve).unwrap_or_default();
+            match kind.as_str() {
+                "text" => {
+                    out.inputs.push(Input { id, hint, initial, choices: vec![] });
+                }
+                "selection" if !self_closing => {
+                    let Some((inner, tail)) = scan.split_once("</input") else { continue };
+                    scan = tail.split_once('>').map_or("", |(_, t)| t);
+                    let mut choices = vec![];
+                    let mut s = inner;
+                    while let Some(j) = s.find("<selection") {
+                        s = &s[j + 10..];
+                        let Some(se) = end_of_tag(s) else { break };
+                        let stag = &s[..se];
+                        s = &s[se + 1..];
+                        if let (Some(cid), Some(content)) = (attr(stag, "id").filter(|v| !v.is_empty()), attr(stag, "content").map(resolve).filter(|v| !v.is_empty())) {
+                            choices.push((cid, content));
+                            if choices.len() >= 16 {
+                                break;
+                            }
+                        }
+                    }
+                    if choices.is_empty() {
+                        continue;
+                    }
+                    if !choices.iter().any(|(cid, _)| cid == &initial) {
+                        initial = choices[0].0.clone();
+                    }
+                    out.inputs.push(Input { id, hint, initial, choices });
+                }
+                _ => {}
+            }
+        } else if let Some(rest_tag) = tag.strip_prefix("action").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+            if out.buttons.len() >= 5 {
+                continue;
+            }
+            if attr(rest_tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("contextMenu")) {
+                continue;
+            }
+            let Some(args) = attr(rest_tag, "arguments").filter(|a| !a.is_empty() && a.len() <= 8192) else {
+                continue;
+            };
+            let act_type = attr(rest_tag, "activationType").unwrap_or_default().to_ascii_lowercase();
+            let target = match act_type.as_str() {
+                "protocol" if is_link(&args) => Target::Open(args),
+                "" | "foreground" => Target::Tell { args, background: false },
+                "background" => Target::Tell { args, background: true },
+                "system" if args.eq_ignore_ascii_case("dismiss") => Target::Dismiss,
+                _ => continue,
+            };
+            let input = attr(rest_tag, "hint-inputId").filter(|s| !s.is_empty());
+            if input.as_ref().is_some_and(|id| !out.inputs.iter().any(|i| i.id == *id) || !matches!(target, Target::Tell { .. })) {
+                continue;
+            }
+            let raw_label = attr(rest_tag, "content").map(resolve).unwrap_or_default();
+            let label = raw_label.trim().to_string();
+            let label = match (&target, label.is_empty()) {
+                (Target::Dismiss, true) => crate::i18n::tr("Dismiss").into(),
+                (_, true) if input.is_some() => crate::i18n::tr("Send").into(),
+                (_, true) => continue,
+                _ => label,
+            };
+            out.buttons.push(Action { label, input, target });
+        }
+    }
+    if !out.buttons.iter().any(|b| matches!(b.target, Target::Tell { .. })) {
+        out.inputs.clear();
+    }
+    out
+}
 /// What the first tag says about all of it.
 fn head(xml: &str) -> Option<&str> {
     let rest = &xml[xml.find("<toast")? + 6..];
@@ -443,5 +612,31 @@ mod tests {
         ] {
             assert_eq!(face(x), None, "{x}");
         }
+    }
+    #[test]
+    fn parses_inline_reply_and_buttons() {
+        let xml = r#"<toast launch="open"><actions>
+            <input id="reply" type="text" placeHolderContent="Write a reply"/>
+            <input id="snooze" type="selection" defaultInput="10">
+                <selection id="5" content="5 min"/>
+                <selection id="10" content="10 min"/>
+            </input>
+            <action content="Ignore" placement="contextMenu" arguments="ctx"/>
+            <action content="" hint-inputId="reply" activationType="background" arguments="action=reply"/>
+            <action content="Open" activationType="protocol" arguments="https://example.com"/>
+            <action content="Bad" activationType="protocol" arguments="file:///C:/Windows/calc.exe"/>
+            <action content="Dismiss" activationType="system" arguments="dismiss"/>
+        </actions></toast>"#;
+        let a = actions(xml, &[]);
+        assert_eq!(a.inputs.len(), 2);
+        assert_eq!(a.inputs[0].hint, "Write a reply");
+        assert_eq!(a.inputs[1].initial, "10");
+        assert_eq!(a.inputs[1].choices.len(), 2);
+        assert_eq!(a.buttons.len(), 3);
+        assert_eq!(a.buttons[0].input.as_deref(), Some("reply"));
+        assert_eq!(a.buttons[0].target, Target::Tell { args: "action=reply".into(), background: true });
+        assert_eq!(a.buttons[1].target, Target::Open("https://example.com".into()));
+        assert_eq!(a.buttons[2].target, Target::Dismiss);
+        assert_eq!(a.reply_button(), Some(0));
     }
 }

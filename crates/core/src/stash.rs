@@ -347,6 +347,252 @@ fn images(v: &[StashItem]) -> Vec<String> {
         .collect()
 }
 
+/// A quick text transformation offered in the clipboard panel before pasting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transform {
+    JsonPretty,
+    JsonMinify,
+    UrlDecode,
+    UrlEncode,
+    Base64Decode,
+    Base64Encode,
+    Trim,
+    Sort,
+    Dedupe,
+    Upper,
+    Lower,
+}
+
+impl Transform {
+    /// Ordered from most specific to most general so the best matches appear first.
+    pub const ALL: [Transform; 11] = [
+        Transform::JsonPretty,
+        Transform::JsonMinify,
+        Transform::UrlDecode,
+        Transform::UrlEncode,
+        Transform::Base64Decode,
+        Transform::Base64Encode,
+        Transform::Trim,
+        Transform::Sort,
+        Transform::Dedupe,
+        Transform::Upper,
+        Transform::Lower,
+    ];
+    /// Localized button label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Transform::JsonPretty => tr("Format JSON"),
+            Transform::JsonMinify => tr("Minify JSON"),
+            Transform::UrlDecode => tr("Decode URL"),
+            Transform::UrlEncode => tr("Encode URL"),
+            Transform::Base64Decode => tr("Decode Base64"),
+            Transform::Base64Encode => tr("Encode Base64"),
+            Transform::Trim => tr("Trim"),
+            Transform::Sort => tr("Sort lines"),
+            Transform::Dedupe => tr("Remove duplicates"),
+            Transform::Upper => tr("UPPERCASE"),
+            Transform::Lower => tr("lowercase"),
+        }
+    }
+    /// Short chip label for tight spaces.
+    pub fn short(self) -> &'static str {
+        match self {
+            Transform::JsonPretty => "JSON",
+            Transform::JsonMinify => tr("Minify"),
+            Transform::UrlDecode => "URL ↓",
+            Transform::UrlEncode => "URL ↑",
+            Transform::Base64Decode => "Base64 ↓",
+            Transform::Base64Encode => "Base64 ↑",
+            Transform::Trim => tr("Trim"),
+            Transform::Sort => tr("Sort"),
+            Transform::Dedupe => tr("Dedupe"),
+            Transform::Upper => "ABC",
+            Transform::Lower => "abc",
+        }
+    }
+    /// Apply this transformation. Returns `None` when it is not applicable or leaves `text` unchanged.
+    pub fn apply(self, text: &str) -> Option<String> {
+        let out = match self {
+            Transform::JsonPretty => json_format(text, true)?,
+            Transform::JsonMinify => json_format(text, false)?,
+            Transform::UrlDecode => url_decode(text)?,
+            Transform::UrlEncode => url_encode(text)?,
+            Transform::Base64Decode => base64_decode(text)?,
+            Transform::Base64Encode => base64_encode(text)?,
+            Transform::Trim => trim_text(text),
+            Transform::Sort => sort_lines(text)?,
+            Transform::Dedupe => dedupe_lines(text)?,
+            Transform::Upper => text.to_uppercase(),
+            Transform::Lower => text.to_lowercase(),
+        };
+        (out != text).then_some(out)
+    }
+    /// All transformations that apply to `text` and actually change it.
+    pub fn available(text: &str) -> Vec<Transform> {
+        if text.is_empty() || text.len() > 256_000 {
+            return vec![];
+        }
+        Self::ALL.into_iter().filter(|t| t.apply(text).is_some()).collect()
+    }
+}
+
+fn json_format(text: &str, pretty: bool) -> Option<String> {
+    let t = text.trim();
+    if !(t.starts_with('{') || t.starts_with('[')) {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(t).ok()?;
+    if pretty {
+        serde_json::to_string_pretty(&val).ok()
+    } else {
+        serde_json::to_string(&val).ok()
+    }
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn url_decode(text: &str) -> Option<String> {
+    if !text.contains('%') {
+        return None;
+    }
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let (mut i, mut decoded) = (0, false);
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex_val(b[i + 1]), hex_val(b[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                decoded = true;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    decoded.then(|| String::from_utf8(out).ok()).flatten()
+}
+
+fn url_encode(text: &str) -> Option<String> {
+    if text.len() > 8192 {
+        return None;
+    }
+    let t = text.trim();
+    let is_url = ["https://", "http://"].iter().any(|s| t.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)));
+    // Don't double-encode an already percent-encoded URL.
+    if is_url && t.contains('%') {
+        return None;
+    }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len() * 2);
+    for &b in text.as_bytes() {
+        let safe = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || (is_url && matches!(b, b':' | b'/' | b'?' | b'#' | b'[' | b']' | b'@' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'='));
+        if safe {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    Some(out)
+}
+
+fn base64_decode(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.len() < 4 || t.len() > 65_536 || t.bytes().any(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    // Avoid false positives on plain English words unless padded or containing base64 symbols.
+    let has_hint = t.ends_with('=') || t.bytes().any(|b| matches!(b, b'+' | b'/' | b'-' | b'_')) || (t.len() >= 12 && t.len() % 4 == 0);
+    if !has_hint {
+        return None;
+    }
+    let bytes = t.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    let mut pad = false;
+    for &b in bytes {
+        if b == b'=' {
+            pad = true;
+            continue;
+        }
+        if pad {
+            return None;
+        }
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+        }
+    }
+    let s = String::from_utf8(out).ok()?;
+    let printable = !s.is_empty() && s.chars().all(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'));
+    printable.then_some(s)
+}
+
+fn base64_encode(text: &str) -> Option<String> {
+    if text.is_empty() || text.len() > 8192 {
+        return None;
+    }
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if c.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    Some(out)
+}
+
+fn trim_text(text: &str) -> String {
+    let sep = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    text.trim().lines().map(str::trim_end).collect::<Vec<_>>().join(sep)
+}
+
+fn sort_lines(text: &str) -> Option<String> {
+    let sep = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 2 {
+        return None;
+    }
+    lines.sort_by_key(|l| l.to_lowercase());
+    Some(lines.join(sep))
+}
+
+fn dedupe_lines(text: &str) -> Option<String> {
+    let sep = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 2 {
+        return None;
+    }
+    let mut seen = HashSet::with_capacity(lines.len());
+    let out: Vec<&str> = lines.into_iter().filter(|l| seen.insert(*l)).collect();
+    Some(out.join(sep))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,5 +824,22 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+    #[test]
+    fn transforms_cover_json_url_base64_and_lines() {
+        assert_eq!(Transform::JsonPretty.apply(r#"{"a":1,"b":[2,3]}"#).as_deref(), Some("{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"));
+        assert_eq!(Transform::JsonMinify.apply("{\n  \"a\": 1\n}").as_deref(), Some(r#"{"a":1}"#));
+        assert_eq!(Transform::JsonPretty.apply("42"), None);
+        assert_eq!(Transform::UrlDecode.apply("https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B8%80").as_deref(), Some("https://ko.wikipedia.org/wiki/한글"));
+        assert_eq!(Transform::UrlEncode.apply("https://ko.wikipedia.org/wiki/한글").as_deref(), Some("https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B8%80"));
+        assert_eq!(Transform::Base64Encode.apply("Hello, Smooth!").as_deref(), Some("SGVsbG8sIFNtb290aCE="));
+        assert_eq!(Transform::Base64Decode.apply("SGVsbG8sIFNtb290aCE=").as_deref(), Some("Hello, Smooth!"));
+        assert_eq!(Transform::Base64Decode.apply("hello"), None);
+        assert_eq!(Transform::Trim.apply("  hi  \n  there   \n").as_deref(), Some("hi\n  there"));
+        assert_eq!(Transform::Sort.apply("b\nA\nc").as_deref(), Some("A\nb\nc"));
+        assert_eq!(Transform::Dedupe.apply("a\nb\na\nc\nb").as_deref(), Some("a\nb\nc"));
+        assert_eq!(Transform::Upper.apply("smooth").as_deref(), Some("SMOOTH"));
+        assert_eq!(Transform::Upper.apply("한글 123"), None);
+        assert_eq!(Transform::Lower.apply("SMOOTH").as_deref(), Some("smooth"));
     }
 }

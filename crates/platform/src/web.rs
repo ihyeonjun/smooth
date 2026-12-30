@@ -40,7 +40,16 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    send("GET", url, &[], None, false, limit, so_far)
+}
+
+/// HTTP request with custom method/headers/body for plugins. Allows HTTPS and loopback HTTP only.
+pub fn request(method: &str, url: &str, headers: &[(String, String)], body: Option<&str>, limit: usize) -> Result<Vec<u8>> {
+    send(method, url, headers, body, true, limit, |_| {})
+}
+
+fn send(method: &str, url: &str, headers: &[(String, String)], body: Option<&str>, allow_local_http: bool, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -49,11 +58,13 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         }
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
         WinHttpCrackUrl(&wide, 0, &mut u)?;
-        // Nothing the shell fetches has a reason to travel unencrypted.
-        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS {
-            return Err(E_INVALIDARG.into());
-        }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
+        let host_str = host.to_string();
+        let secure = match u.nScheme {
+            WINHTTP_INTERNET_SCHEME_HTTPS => true,
+            WINHTTP_INTERNET_SCHEME_HTTP if allow_local_http && (host_str.eq_ignore_ascii_case("localhost") || host_str == "127.0.0.1") => false,
+            _ => return Err(E_INVALIDARG.into()),
+        };
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
@@ -62,12 +73,19 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let verb = HSTRING::from(method);
+        let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+        let r = Handle::new(WinHttpOpenRequest(c.0, &verb, &path, None, None, std::ptr::null(), flags))?;
+        let hdr_text: String = headers.iter().filter(|(k, v)| !k.contains(['\r', '\n']) && !v.contains(['\r', '\n'])).map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+        let hdr_wide: Option<Vec<u16>> = (!hdr_text.is_empty()).then(|| hdr_text.encode_utf16().collect());
+        let hdr_slice = hdr_wide.as_deref();
+        let body_bytes = body.map(str::as_bytes).unwrap_or(&[]);
+        let body_ptr = (!body_bytes.is_empty()).then_some(body_bytes.as_ptr() as *const c_void);
+        WinHttpSendRequest(r.0, hdr_slice, body_ptr, body_bytes.len() as u32, body_bytes.len() as u32, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
+        if !(200..300).contains(&code) {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
         let mut out = vec![];

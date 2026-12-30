@@ -41,6 +41,7 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static PLUGINS: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
@@ -112,6 +113,7 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    Plugins(u64, Vec<smooth_core::plugin::PluginState>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -539,6 +541,49 @@ pub fn github(link: &Link, user: &str) {
         if let Ok(t) = os::web::get(&url) {
             link.send(Msg::Github(turn, feeds::contributions(&t)));
         }
+    });
+}
+
+/// Discover `plugin.toml` files and refresh any enabled plugins whose interval has elapsed (or all when `force`).
+pub fn plugins(link: &Link, disabled: Vec<String>, previous: Vec<smooth_core::plugin::PluginState>, force: bool) {
+    let (link, turn) = (link.clone(), PLUGINS.next());
+    thread("plugins", move || {
+        let now = os::util::now();
+        let discovered = os::plugins::discover();
+        let mut out = Vec::with_capacity(discovered.len());
+        for item in discovered {
+            match item {
+                os::plugins::Discovered::Err { id, error } => {
+                    out.push(smooth_core::plugin::PluginState::failed(id.clone(), id, String::new(), String::new(), 300, error, now));
+                }
+                os::plugins::Discovered::Ok { def, cwd } => {
+                    let off = !def.enabled || disabled.iter().any(|d| d == &def.id);
+                    if off {
+                        out.push(smooth_core::plugin::PluginState {
+                            id: def.id,
+                            name: def.name,
+                            description: def.description,
+                            icon: def.icon,
+                            interval: def.interval,
+                            bar: vec![],
+                            cards: vec![],
+                            updated_at: 0,
+                            error: None,
+                        });
+                        continue;
+                    }
+                    let fresh = previous.iter().find(|p| p.id == def.id && p.error.is_none() && p.updated_at > 0 && now - p.updated_at < def.interval as i64);
+                    if !force {
+                        if let Some(prev) = fresh {
+                            out.push(prev.clone());
+                            continue;
+                        }
+                    }
+                    out.push(os::plugins::run(&def, &cwd, now));
+                }
+            }
+        }
+        link.send(Msg::Plugins(turn, out));
     });
 }
 

@@ -369,7 +369,18 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                     }
                 }
                 StashKind::Text(_) if x.color().is_some() => v.extend(x.color().into_iter().flat_map(|c| [c.css_rgb(), c.css_hsl()]).map(|t| i(g::COPY, &t, Act::Copy(t.clone())))),
-                StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
+                StashKind::Text(t) => {
+                    if let Some(l) = x.link() {
+                        v.push(i(g::GLOBE, tr("Open link"), Act::Url(l.into())));
+                    }
+                    let fixes = smooth_core::stash::Transform::available(t);
+                    if !fixes.is_empty() {
+                        if v.last().is_some_and(|l| l.is_some()) {
+                            v.push(None);
+                        }
+                        v.extend(fixes.into_iter().take(6).map(|f| i(g::EDIT, f.label(), Act::StashTransform(*id, f))));
+                    }
+                }
                 StashKind::Image(p) => {
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
                     if st.reads == Some(true) {

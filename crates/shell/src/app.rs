@@ -120,6 +120,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Plugins,
     Limits,
     Agents,
     /// Has somebody else changed the settings file?
@@ -597,7 +598,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Plugins, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -957,9 +958,11 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                // A card stays while it is pointed at.
-                if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
-                    t.until = t.until.max(now + Duration::from_secs(1));
+                // A card stays while it is pointed at, or while the user is typing a reply in it.
+                if let Some(t) = &mut self.st.toast {
+                    if matches!(self.hover, Some((_, Slot::Note, _))) || self.st.field == Some(Field::Reply) {
+                        t.until = t.until.max(now + Duration::from_secs(1));
+                    }
                 }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
@@ -1104,6 +1107,14 @@ impl App {
                     self.after(Tick::Github, minutes * 60_000);
                 }
             }
+            Tick::Plugins => {
+                let active = self.st.cfg.bar.zone(Island::Plugins).is_some()
+                    || matches!(self.panel(), Some(What::Widget(Island::Plugins) | What::Settings(Page::Feeds)));
+                if active {
+                    jobs::plugins(&self.link, self.st.cfg.feeds.disabled_plugins.clone(), self.st.plugins.clone(), false);
+                    self.after(Tick::Plugins, 15_000);
+                }
+            }
             Tick::Limits => {
                 let by = match self.panel() {
                     Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
@@ -1130,7 +1141,12 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
-            Tick::Reread => self.reread(),
+            Tick::Reread => {
+                self.reread();
+                if self.st.cfg.bar.zone(Island::Plugins).is_some() {
+                    self.later(Tick::Plugins, 0);
+                }
+            }
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
@@ -1245,7 +1261,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Plugins] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1849,6 +1865,7 @@ impl App {
             Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
+            Msg::Plugins(turn, _) if !jobs::PLUGINS.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
@@ -1874,6 +1891,12 @@ impl App {
                 if st.github != v {
                     st.github = v;
                     self.dirty |= topic::GITHUB;
+                }
+            }
+            Msg::Plugins(_, v) => {
+                if st.plugins != v {
+                    st.plugins = v;
+                    self.dirty |= topic::PLUGINS;
                 }
             }
             Msg::Limits(accounts, found) => {
@@ -2827,6 +2850,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Plugins) | What::Settings(Page::Feeds) => self.after(Tick::Plugins, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -3067,7 +3091,7 @@ impl App {
         if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
             let app = self.st.app_name(id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
+            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false, actions: Default::default() });
             if let Some(t) = self.st.toast.as_mut().filter(|t| t.note.aumid == id) {
                 t.to = To::Flash;
             }
@@ -3129,6 +3153,7 @@ impl App {
             source: None,
             tray: None,
             asks: false,
+            actions: Default::default(),
         };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         self.st.told_on = self.teller();
@@ -3249,7 +3274,7 @@ impl App {
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false, actions: Default::default() });
                 }
             }
         }
@@ -3595,6 +3620,9 @@ impl App {
             self.st.github.clear();
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
+        }
+        if was.feeds.disabled_plugins != now.feeds.disabled_plugins || (was.bar.zone(Island::Plugins).is_none() && now.bar.zone(Island::Plugins).is_some()) {
+            self.later(Tick::Plugins, 0);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
             self.windows();

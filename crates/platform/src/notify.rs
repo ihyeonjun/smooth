@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
+use smooth_core::toast::{actions, asks, click_named, face, lines, session, source, tag_words, Actions, Click, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::UI::Notifications::INotificationActivationCallback;
+use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -33,6 +33,8 @@ pub struct Note {
     pub tray: Option<crate::tray::Icon>,
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
+    /// Interactive inputs and buttons declared by the notification.
+    pub actions: Actions,
 }
 impl Note {
     /// The program, and the website if there is one.
@@ -117,6 +119,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             face: face(&xml),
             source: source(&xml, &values),
             asks: asks(&xml),
+            actions: actions(&xml, &values),
             tray: None,
         });
     }
@@ -148,6 +151,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         source: None,
         // There is no telling, so Windows had better show it.
         asks: true,
+        actions: Actions::default(),
         tray: None,
     })
 }
@@ -168,11 +172,23 @@ fn by_name(class: &GUID) -> bool {
     crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "").is_some_and(|name| name == "Electron Notification Activator")
 }
 fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
+    tell_with(class, aumid, words, &[], false)
+}
+/// Invoke an interactive toast action button, optionally carrying inline reply / selection inputs.
+pub fn respond(aumid: &str, args: &str, inputs: &[(String, String)], background: bool) -> bool {
+    let Some(class) = crate::apps::listener(aumid) else { return false };
+    tell_with(&class, aumid, args, inputs, background).is_ok()
+}
+fn tell_with(class: &GUID, aumid: &str, words: &str, inputs: &[(String, String)], background: bool) -> Result<()> {
+    let wide: Vec<(HSTRING, HSTRING)> = inputs.iter().map(|(k, v)| (HSTRING::from(k), HSTRING::from(v))).collect();
+    let data: Vec<NOTIFICATION_USER_INPUT_DATA> = wide.iter().map(|(k, v)| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(k.as_ptr()), Value: PCWSTR(v.as_ptr()) }).collect();
     unsafe {
         let who: INotificationActivationCallback = CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)?;
-        // It may come to the front.
-        let _ = CoAllowSetForegroundWindow(&who, None);
-        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
+        if !background {
+            // It may come to the front.
+            let _ = CoAllowSetForegroundWindow(&who, None);
+        }
+        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &data)
     }
 }
 
@@ -293,10 +309,17 @@ mod tests {
 
     /// Stands for a program that listens to clicks.
     #[implement(INotificationActivationCallback)]
-    struct Ear(std::sync::mpsc::Sender<(String, String)>);
+    struct Ear(std::sync::mpsc::Sender<(String, String, Vec<(String, String)>)>);
     impl INotificationActivationCallback_Impl for Ear_Impl {
-        fn Activate(&self, app: &PCWSTR, words: &PCWSTR, _: *const NOTIFICATION_USER_INPUT_DATA, _: u32) -> Result<()> {
-            let _ = unsafe { self.0.send((app.to_string()?, words.to_string()?)) };
+        fn Activate(&self, app: &PCWSTR, words: &PCWSTR, data: *const NOTIFICATION_USER_INPUT_DATA, count: u32) -> Result<()> {
+            let mut inputs = vec![];
+            if !data.is_null() {
+                for i in 0..count as usize {
+                    let item = unsafe { &*data.add(i) };
+                    inputs.push((unsafe { item.Key.to_string()? }, unsafe { item.Value.to_string()? }));
+                }
+            }
+            let _ = unsafe { self.0.send((app.to_string()?, words.to_string()?, inputs)) };
             Ok(())
         }
     }
@@ -320,9 +343,11 @@ mod tests {
             let door: IClassFactory = Door(Ear(tx).into()).into();
             let open = CoRegisterClassObject(&class, &door, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).unwrap();
             tell(&class, "Some.App", "action=open&chat=7").unwrap();
+            tell_with(&class, "Some.App", "action=reply", &[("msg".into(), "안녕".into())], true).unwrap();
             CoRevokeClassObject(open).unwrap();
         }
-        assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string()));
+        assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string(), vec![]));
+        assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=reply".to_string(), vec![("msg".into(), "안녕".into())]));
     }
     #[test]
     fn only_current_toasts_are_read() {
@@ -338,7 +363,7 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false, actions: Actions::default() };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });

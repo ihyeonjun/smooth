@@ -310,6 +310,27 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
     a.cut_bottom(10.0);
 
+    if let StashKind::Text(t) = &i.kind {
+        let fixes = smooth_core::stash::Transform::available(t);
+        if !fixes.is_empty() {
+            let mut strip = a.cut_bottom(26.0);
+            a.cut_bottom(8.0);
+            for fix in fixes {
+                let text = fix.short();
+                let w = ui.p.measure(text, 11.5, 600) + 18.0;
+                if strip.w < w {
+                    break;
+                }
+                let r = strip.cut_left(w);
+                strip.cut_left(5.0);
+                ui.plate(r, 9.0, c.track);
+                ui.center(text, r, 11.5, 600, c.dim);
+                let s = ui.spot(r, fix.label(), 9.0, Act::StashTransform(i.id, fix));
+                s.tip = Some(fix.label().into());
+            }
+        }
+    }
+
     let mut facts = vec![ago(st, i.at), about(i)];
     if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
         facts.push(bytes(p.bytes));

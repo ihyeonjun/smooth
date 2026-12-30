@@ -150,7 +150,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::ShowDesktop => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
-            Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
+            Island::ScreenTime | Island::Github | Island::Plugins if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
             Island::Pill if upright => Some(s.detail.clone()),
@@ -225,6 +225,13 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             all.join(comma())
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Plugins => st
+            .plugins
+            .iter()
+            .filter(|p| !st.cfg.feeds.disabled_plugins.contains(&p.id))
+            .map(smooth_core::plugin::PluginState::summary)
+            .collect::<Vec<_>>()
+            .join(comma()),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => degrees(st, w.temp) + comma() + super::widgets::sky_name(w.sky),
             _ => resting(st),
@@ -257,6 +264,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Plugins => w("Plugins"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -918,6 +926,66 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             for (i, level) in week.into_iter().enumerate() {
                 f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
                 f.gap(if i < 6 { 3.0 } else { 0.0 });
+            }
+        }
+        Island::Plugins => {
+            use smooth_core::plugin::RenderedPiece;
+            let active: Vec<_> = st.plugins.iter().filter(|p| !st.cfg.feeds.disabled_plugins.contains(&p.id)).collect();
+            if active.is_empty() {
+                if f.down {
+                    f.add(24.0, |ui, r| ui.p.icon(g::ISLANDS, r, 15.0, c.dim));
+                } else {
+                    f.icon(g::ISLANDS, 14.0, c.dim);
+                    f.gap(7.0);
+                    f.text(tr("Plugins"), 12.5, 400, c.dim);
+                }
+            } else {
+                for (pi, p) in active.iter().take(4).enumerate() {
+                    if pi > 0 {
+                        f.gap(if f.down { 8.0 } else { 12.0 });
+                    }
+                    let glyph = plugin_glyph(&p.icon);
+                    if p.error.is_some() {
+                        f.icon(glyph, 14.0, c.warn);
+                        if !f.down {
+                            f.gap(5.0);
+                            f.text(&p.name, 12.0, 400, c.dim);
+                        }
+                        continue;
+                    }
+                    if !p.icon.is_empty() || p.bar.is_empty() {
+                        f.icon(glyph, 14.0, c.dim);
+                        if !p.bar.is_empty() {
+                            f.step(6.0);
+                        }
+                    }
+                    if p.bar.is_empty() && !f.down {
+                        f.gap(6.0);
+                        f.text(&p.name, 12.5, 400, c.dim);
+                    }
+                    for (bi, piece) in p.bar.iter().take(4).enumerate() {
+                        if bi > 0 {
+                            f.step(5.0);
+                        }
+                        match piece {
+                            RenderedPiece::Number(s) => f.text(s, 13.0, 600, c.text),
+                            RenderedPiece::Text(s) => f.text(s, 12.5, 400, c.text),
+                            RenderedPiece::Dim(s) => f.text(s, 12.0, 400, c.dim),
+                            RenderedPiece::Ring(v) => {
+                                let v = *v;
+                                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.0, 2.5, v, c.accent, c.track));
+                            }
+                            RenderedPiece::Dots(levels) => {
+                                for (di, &lv) in levels.iter().take(7).enumerate() {
+                                    f.add(8.0, |ui, r| ui.p.fill(r.center(8.0, 8.0), 2.5, level_color(&c, lv)));
+                                    if di + 1 < levels.len().min(7) {
+                                        f.gap(2.5);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // Only the app used most, and the hours above the minutes.
@@ -1692,6 +1760,36 @@ pub fn code(ui: &mut Ui) {
     let b = a.cut_bottom(38.0);
     let (gl, l) = if k.copied { (g::CHECK, tr("Copied")) } else { (g::COPY, tr("Copy")) };
     ui.button(b, Some(gl), l, if k.copied { Kind::Normal } else { Kind::Primary }, Act::CopyCode);
+}
+
+/// Built-in glyph chosen by a plugin's `icon = "..."` key.
+pub fn plugin_glyph(name: &str) -> char {
+    match name {
+        "globe" | "web" => g::GLOBE,
+        "code" | "git" => g::CODE,
+        "bolt" | "zap" | "energy" => g::BOLT,
+        "clock" | "time" => g::CLOCK,
+        "timer" => g::TIMER,
+        "network" | "net" => g::NETWORK,
+        "sun" | "weather" => g::SUN,
+        "moon" => g::MOON,
+        "bell" | "alert" => g::BELL,
+        "speed" | "chart" | "metric" => g::SPEED,
+        "disk" | "storage" => g::DISK,
+        "memory" | "ram" => g::MEMORY,
+        "cpu" => g::CPU,
+        "calendar" => g::CALENDAR,
+        "link" => g::LINK,
+        "folder" => g::FOLDER,
+        "file" => g::FILE,
+        "download" => g::DOWNLOAD,
+        "info" => g::INFO,
+        "key" => g::KEY,
+        "leaf" => g::LEAF,
+        "shield" => g::SHIELD,
+        "home" => g::HOME,
+        _ => g::ISLANDS,
+    }
 }
 
 #[cfg(test)]

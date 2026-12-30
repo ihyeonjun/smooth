@@ -15,7 +15,7 @@ use smooth_core::removal::Remove;
 use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::toast::Click;
+use smooth_core::toast::{Click, Target};
 use smooth_core::{feeds, quickadd, rect, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -371,6 +371,7 @@ impl App {
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
+            Act::StashTransform(id, t) => self.transform_item(id, t),
             Act::Words(path) => {
                 self.close(true);
                 jobs::words(&self.link, path);
@@ -446,6 +447,87 @@ impl App {
                     _ => {}
                 }
             }
+            Act::NoteReply(0) => {
+                self.st.reply_note = None;
+                self.st.drafts.insert(Field::Reply, TextBox::default());
+                if self.st.field == Some(Field::Reply) {
+                    self.set_field(None);
+                }
+                self.dirty |= topic::NOTES | topic::VIEW;
+            }
+            Act::NoteReply(id) => {
+                let Some(n) = self.st.note(id).cloned() else { return };
+                if self.st.reply_note != Some(id) {
+                    let initial = n.actions.text_input().map(|i| i.initial.as_str()).unwrap_or("");
+                    self.st.drafts.insert(Field::Reply, TextBox::new(initial));
+                    self.st.reply_note = Some(id);
+                }
+                // If triggered from the Pill toast, open Home -> Notifications so the user can type right away.
+                if matches!(at.slot, Slot::Bar(_)) {
+                    self.st.tab = Tab::Notes;
+                    self.open(What::Home, Some(at.monitor), None);
+                }
+                if n.actions.text_input().is_some() {
+                    self.set_field(Some(Field::Reply));
+                }
+                self.dirty |= topic::NOTES | topic::VIEW | topic::EDIT;
+            }
+            Act::NoteChoice(id, input_id, idx) => {
+                self.st.reply_choices.insert((id, input_id), idx);
+                self.dirty |= topic::NOTES | topic::VIEW;
+            }
+            Act::NoteAction(id, idx) => {
+                let Some(n) = self.st.note(id).cloned() else { return };
+                let Some(btn) = n.actions.buttons.get(idx).cloned() else { return };
+                let mut inputs = vec![];
+                for inp in &n.actions.inputs {
+                    if inp.choices.is_empty() {
+                        let text = if self.st.reply_note == Some(id) || self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
+                            self.st.draft(Field::Reply).to_string()
+                        } else {
+                            inp.initial.clone()
+                        };
+                        inputs.push((inp.id.clone(), text));
+                    } else {
+                        let chosen = self
+                            .st
+                            .reply_choices
+                            .get(&(id, inp.id.clone()))
+                            .copied()
+                            .or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial))
+                            .unwrap_or(0);
+                        if let Some((cid, _)) = inp.choices.get(chosen) {
+                            inputs.push((inp.id.clone(), cid.clone()));
+                        }
+                    }
+                }
+                if self.st.reply_note == Some(id) {
+                    self.st.reply_note = None;
+                    self.st.drafts.insert(Field::Reply, TextBox::default());
+                    if self.st.field == Some(Field::Reply) {
+                        self.set_field(None);
+                    }
+                }
+                self.dismiss(id);
+                match btn.target {
+                    Target::Dismiss => {}
+                    Target::Open(url) => self.act(Act::Url(url), at),
+                    Target::Tell { args, background } => {
+                        if !n.aumid.is_empty() {
+                            if !background {
+                                self.expect();
+                                self.close(false);
+                            }
+                            let (aumid, sender, link) = (n.aumid.clone(), self.st.sender(&n), self.link.clone());
+                            util::thread("note-action", move || {
+                                if !notify::respond(&aumid, &args, &inputs, background) && !background {
+                                    link.send(crate::jobs::Msg::Unheard(sender));
+                                }
+                            });
+                        }
+                    }
+                }
+            }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
@@ -456,6 +538,11 @@ impl App {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
+                self.st.reply_note = None;
+                self.st.reply_choices.clear();
+                if self.st.field == Some(Field::Reply) {
+                    self.set_field(None);
+                }
                 self.dirty |= topic::NOTES;
             }
             Act::CopyCode => {
@@ -754,6 +841,24 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::PluginsReload => {
+                jobs::plugins(&self.link, self.st.cfg.feeds.disabled_plugins.clone(), self.st.plugins.clone(), true);
+            }
+            Act::PluginsFolder => {
+                let dir = smooth_platform::plugins::dir();
+                let _ = std::fs::create_dir_all(&dir);
+                self.act(Act::Url(dir.to_string_lossy().into_owned()), at);
+            }
+            Act::PluginsExample => match smooth_platform::plugins::create_example() {
+                Ok(_) => {
+                    if self.st.cfg.bar.zone(Island::Plugins).is_none() {
+                        self.set(|c| c.bar.put(Island::Plugins, Some(smooth_core::config::Zone::Middle)));
+                    }
+                    jobs::plugins(&self.link, self.st.cfg.feeds.disabled_plugins.clone(), self.st.plugins.clone(), true);
+                    self.say(tr("Plugins"), tr("Example plugin created"));
+                }
+                Err(e) => self.say(tr("That did not work"), &e.to_string()),
+            },
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
@@ -923,6 +1028,14 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
+        if self.st.reply_note == Some(id) {
+            self.st.reply_note = None;
+            self.st.drafts.insert(Field::Reply, TextBox::default());
+            if self.st.field == Some(Field::Reply) {
+                self.set_field(None);
+            }
+        }
+        self.st.reply_choices.retain(|(nid, _), _| *nid != id);
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             audio::ring(false);
         }
@@ -1082,6 +1195,15 @@ impl App {
                 }
             }
             Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Reply => {
+                let id = self.st.reply_note.or_else(|| self.st.toast.as_ref().map(|t| t.note.id));
+                if let Some(id) = id {
+                    if let Some(idx) = self.st.note(id).and_then(|n| n.actions.reply_button()) {
+                        let at = self.keyboard();
+                        self.act(Act::NoteAction(id, idx), at);
+                    }
+                }
+            }
         }
     }
     /// Fields that hold a setting take effect when they are left.

@@ -323,6 +323,24 @@ impl App {
             self.say(tr("Copied"), "");
         }
     }
+    /// Transform a copied text item and keep the result at the top of the stash.
+    pub fn transform_item(&mut self, id: u64, t: smooth_core::stash::Transform) {
+        let Some(StashKind::Text(text)) = self.st.stash.get(id).map(|i| &i.kind) else { return };
+        let Some(out) = t.apply(text) else { return };
+        let kind = StashKind::Text(out.clone());
+        self.keep(kind.clone());
+        let new_id = self.st.stash.items.first().map(|i| i.id);
+        if self.panel() == Some(&What::Clips) {
+            self.list_clips();
+            if let Some(at) = new_id.and_then(|nid| self.st.clips.iter().position(|c| *c == nid)) {
+                self.st.selected = at;
+            }
+            self.reveal = true;
+            self.dirty |= topic::LISTS | topic::VIEW;
+        } else if self.put(&kind) {
+            self.say(tr("Copied"), &out.split_whitespace().take(20).collect::<Vec<_>>().join(" "));
+        }
+    }
     /// Text was read from a picture.
     pub fn words(&mut self, found: Result<String, String>) {
         match found {

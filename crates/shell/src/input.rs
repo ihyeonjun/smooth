@@ -730,9 +730,18 @@ impl App {
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
         }
-        // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        // Back from another window to one of ours that stayed open, or typing a reply right on a notification card.
+        if ((slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_)))) || (slot == Slot::Note && matches!(spot.act, Act::Field(_)))) && wins::foreground() != h {
             self.keep_open(h);
+        }
+        if slot == Slot::Note && matches!(spot.act, Act::Field(Field::Reply)) {
+            if let Some(id) = self.st.toast.as_ref().map(|t| t.note.id) {
+                if self.st.reply_note != Some(id) {
+                    let initial = self.st.toast.as_ref().and_then(|t| t.note.actions.text_input()).map(|i| i.initial.as_str()).unwrap_or("");
+                    self.st.drafts.insert(Field::Reply, TextBox::new(initial));
+                    self.st.reply_note = Some(id);
+                }
+            }
         }
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {

@@ -325,6 +325,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
+        Island::Plugins => tr("Plugins"),
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
@@ -481,7 +482,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.antigravity", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
-        Page::Feeds => &["weather.units", "weather.air"],
+        Page::Feeds => &["weather.units", "weather.air", "feeds.disabled_plugins"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
@@ -1336,6 +1337,34 @@ fn feeds(l: &mut List) {
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
     l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    l.section(tr("Plugins"));
+    l.note(tr("Drop a plugin.toml file in the plugins folder to add custom mini-widgets to the bar."));
+    l.button(tr("Plugins folder"), &smooth_platform::plugins::dir().to_string_lossy(), tr("Open folder"), Act::PluginsFolder);
+    l.button(tr("Example plugin"), tr("Creates a sample Bitcoin price widget and puts Plugins on the bar"), tr("Create"), Act::PluginsExample);
+    l.button(tr("Reload plugins"), "", tr("Refresh"), Act::PluginsReload);
+    for p in &st.plugins {
+        let on = !cfg.feeds.disabled_plugins.contains(&p.id);
+        let sub = match &p.error {
+            Some(e) => e.as_str(),
+            None if !p.description.is_empty() => p.description.as_str(),
+            None => "",
+        };
+        let id = p.id.clone();
+        l.switch(
+            &p.name,
+            sub,
+            on,
+            Act::Set(Rc::new(move |c| {
+                if on {
+                    if !c.feeds.disabled_plugins.contains(&id) {
+                        c.feeds.disabled_plugins.push(id.clone());
+                    }
+                } else {
+                    c.feeds.disabled_plugins.retain(|x| x != &id);
+                }
+            })),
+        );
+    }
 }
 
 fn privacy(l: &mut List) {
