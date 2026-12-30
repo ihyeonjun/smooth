@@ -1899,11 +1899,12 @@ impl App {
                     self.dirty |= topic::PLUGINS;
                 }
             }
-            Msg::Limits(accounts, found) => {
+            Msg::Limits(mut accounts, found) => {
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
+                smooth_core::usage::sort_by_order(&mut accounts, &st.cfg.ai.order);
                 if st.accounts != accounts || st.found != found {
                     (st.accounts, st.found) = (accounts, found);
                     self.dirty |= topic::LIMITS;
@@ -3620,6 +3621,10 @@ impl App {
             self.st.github.clear();
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
+        }
+        if was.ai.order != now.ai.order {
+            smooth_core::usage::sort_by_order(&mut self.st.accounts, &now.ai.order);
+            self.dirty |= topic::LIMITS | topic::VIEW;
         }
         if was.feeds.disabled_plugins != now.feeds.disabled_plugins || (was.bar.zone(Island::Plugins).is_none() && now.bar.zone(Island::Plugins).is_some()) {
             self.later(Tick::Plugins, 0);

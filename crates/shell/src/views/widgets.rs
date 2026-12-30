@@ -483,7 +483,15 @@ fn limit_bar(ui: &Ui, bar: Rect, w: &Window) {
 }
 fn group(ui: &mut Ui, r: Rect, group: &[&Plan]) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
+    let drag_key = format!("ai-group:{}", group[0].maker);
     let (mut head, mut q) = service(ui, r, &group[0].maker);
+    if st.ai_drag.as_deref() == Some(drag_key.as_str()) {
+        ui.wash(r, 16.0, c.accent, 0.14);
+        ui.p.stroke(r, 16.0, 1.8, c.accent);
+    }
+    let s = ui.spot(r, &group[0].maker, 16.0, Act::None);
+    s.drag = Some(drag_key);
+    s.glow = None;
     let named = named(group);
     if !named {
         rest(ui, &mut head, group[0], 14.0);
@@ -532,7 +540,15 @@ fn rest(ui: &Ui, line: &mut Rect, p: &Plan, size: f32) {
 }
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
+    let drag_key = format!("ai:{}", p.id);
     let (mut h, mut q) = service(ui, r, &p.maker);
+    if st.ai_drag.as_deref() == Some(drag_key.as_str()) {
+        ui.wash(r, 16.0, c.accent, 0.14);
+        ui.p.stroke(r, 16.0, 1.8, c.accent);
+    }
+    let s = ui.spot(r, &p.name, 16.0, Act::None);
+    s.drag = Some(drag_key);
+    s.glow = None;
     if let Some(old) = old(p, now) {
         let w = ui.p.measure(&old, 11.5, 400) + 4.0;
         ui.right(&old, h.cut_right(w), 11.5, 400, c.faint);

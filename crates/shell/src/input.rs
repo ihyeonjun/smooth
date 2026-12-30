@@ -59,6 +59,8 @@ pub enum Grab {
     },
     /// A tray icon on the pointer. `State::tray_drag` knows more.
     Tray,
+    /// An AI account or service group being reordered vertically in a panel or settings.
+    Ai(String, Slot),
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
@@ -237,6 +239,16 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, at);
                     }
+                    (slot, Some(key)) if far > APP_DRAG && (key.starts_with("ai:") || key.starts_with("ai-group:")) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.st.ai_drag = Some(key.clone());
+                        self.grab = Grab::Ai(key, slot);
+                        self.dirty |= topic::LIMITS | topic::VIEW;
+                        self.drag_ai(n, y);
+                    }
                     (slot, Some(key)) if far > APP_DRAG && *slot != Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked => {
                         let (slot, place) = (*slot, *place);
                         self.hide_tip();
@@ -292,6 +304,7 @@ impl App {
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
+            Grab::Ai(..) => self.drag_ai(n, y),
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
                 self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
@@ -874,6 +887,7 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            Grab::Ai(..) => self.drop_ai(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -914,6 +928,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
+            Grab::Ai(..) => self.drop_ai(),
             Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
@@ -1059,6 +1074,54 @@ impl App {
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// Live-reorder AI limit accounts or service groups while dragging vertically.
+    fn drag_ai(&mut self, n: usize, y: f32) {
+        let Grab::Ai(key, slot) = &self.grab else { return };
+        let (key, slot) = (key.clone(), *slot);
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let (prefix, grouped) = if key.starts_with("ai-group:") { ("ai-group:", true) } else { ("ai:", false) };
+        let Some(target_id) = key.strip_prefix(prefix) else { return };
+        let items: Vec<(String, f32)> = s
+            .page
+            .order()
+            .into_iter()
+            .filter_map(|p| {
+                let spot = s.page.spot(p)?;
+                let k = spot.drag.as_deref()?.strip_prefix(prefix)?;
+                let r = s.page.place(p)?;
+                Some((k.to_string(), s.rect.y + r.cy()))
+            })
+            .collect();
+        let Some(from) = items.iter().position(|(id, _)| id == target_id) else { return };
+        let centres: Vec<f32> = items.iter().map(|(_, cy)| *cy).collect();
+        let to = drop_index(&centres, from, y);
+        if to == from {
+            return;
+        }
+        let mut order: Vec<String> = self.st.accounts.iter().map(|p| p.id.clone()).collect();
+        let changed = if grouped {
+            smooth_core::usage::move_maker(&mut order, &self.st.accounts, &items[from].0, &items[to].0)
+        } else {
+            smooth_core::usage::move_account(&mut order, &self.st.accounts, &items[from].0, &items[to].0)
+        };
+        if changed {
+            smooth_core::usage::sort_by_order(&mut self.st.accounts, &order);
+            self.dirty |= topic::LIMITS | topic::VIEW;
+        }
+    }
+    fn drop_ai(&mut self) {
+        self.st.ai_drag = None;
+        let mut order: Vec<String> = self.st.accounts.iter().map(|p| p.id.clone()).collect();
+        for id in &self.st.cfg.ai.order {
+            if !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        if order != self.st.cfg.ai.order {
+            self.set(|c| c.ai.order = order);
+        }
+        self.dirty |= topic::LIMITS | topic::VIEW;
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
     fn can_drag(&self, n: usize, i: Island) -> bool {

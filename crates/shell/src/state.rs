@@ -751,6 +751,8 @@ pub struct State {
     pub screen: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
+    /// Currently dragged AI account or service group (`"ai:<id>"` or `"ai-group:<maker>"`).
+    pub ai_drag: Option<String>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     /// Loaded `plugin.toml` mini-widgets and their latest rendered state.
@@ -956,6 +958,7 @@ impl State {
             screen: Default::default(),
             habits: Default::default(),
             accounts: vec![],
+            ai_drag: None,
             found: Default::default(),
             github: vec![],
             plugins: vec![],

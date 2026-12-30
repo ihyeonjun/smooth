@@ -494,6 +494,7 @@ const EXTRA_KO: &[(&str, &str)] = &[
     ("Create example", "예시 만들기"),
     ("Reload plugins", "플러그인 다시 불러오기"),
     ("Example plugin created", "예시 플러그인을 만들었습니다"),
+    ("Drag accounts to change their order on the bar and in the panel.", "계정을 끌어다 놓아 바와 패널의 순서를 바꿀 수 있습니다."),
 ];
 
 pub fn tr(en: &'static str) -> &'static str {

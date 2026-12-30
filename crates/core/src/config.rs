@@ -1081,6 +1081,8 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Showing>,
+    /// Account ids in the order chosen by the user.
+    pub order: Vec<String>,
 }
 
 impl General {
@@ -1332,6 +1334,7 @@ impl Default for Ai {
             grouped: false,
             warn: true,
             accounts: BTreeMap::new(),
+            order: vec![],
         }
     }
 }

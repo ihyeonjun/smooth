@@ -426,6 +426,78 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     list.iter().filter_map(plan).collect()
 }
 
+/// Arrange accounts according to the user's chosen `order`; any account not listed stays in its relative order after them.
+pub fn sort_by_order(plans: &mut [Plan], order: &[String]) {
+    if order.is_empty() {
+        return;
+    }
+    plans.sort_by_key(|p| order.iter().position(|id| id == &p.id).unwrap_or(usize::MAX));
+}
+
+/// Build a full account id list starting from `order` followed by any remaining ids in `current`.
+fn seed_order(order: &[String], current: &[Plan]) -> Vec<String> {
+    let mut out: Vec<String> = order.iter().filter(|id| current.iter().any(|p| &p.id == *id)).cloned().collect();
+    for p in current {
+        if !out.contains(&p.id) {
+            out.push(p.id.clone());
+        }
+    }
+    // Preserve ids of currently offline accounts after the active ones so they aren't forgotten.
+    for id in order {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// Move account `from_id` to the position of `to_id`. Returns `true` if the order changed.
+pub fn move_account(order: &mut Vec<String>, current: &[Plan], from_id: &str, to_id: &str) -> bool {
+    if from_id == to_id {
+        return false;
+    }
+    let mut next = seed_order(order, current);
+    let (Some(a), Some(b)) = (next.iter().position(|id| id == from_id), next.iter().position(|id| id == to_id)) else {
+        return false;
+    };
+    if a == b {
+        return false;
+    }
+    crate::layout::move_item(&mut next, a, b);
+    *order = next;
+    true
+}
+
+/// Move all accounts belonging to `from_maker` together across `to_maker`'s group. Returns `true` if the order changed.
+pub fn move_maker(order: &mut Vec<String>, current: &[Plan], from_maker: &str, to_maker: &str) -> bool {
+    if from_maker == to_maker {
+        return false;
+    }
+    let next = seed_order(order, current);
+    let maker_of = |id: &str| current.iter().find(|p| p.id == id).map(|p| p.maker.as_str());
+    let from_first = next.iter().position(|id| maker_of(id) == Some(from_maker));
+    let to_first = next.iter().position(|id| maker_of(id) == Some(to_maker));
+    let (Some(a), Some(b)) = (from_first, to_first) else {
+        return false;
+    };
+    let moving_down = a < b;
+    let (moved, mut rest): (Vec<String>, Vec<String>) = next.into_iter().partition(|id| maker_of(id) == Some(from_maker));
+    if moved.is_empty() {
+        return false;
+    }
+    let insert_at = if moving_down {
+        rest.iter().rposition(|id| maker_of(id) == Some(to_maker)).map_or(rest.len(), |i| i + 1)
+    } else {
+        rest.iter().position(|id| maker_of(id) == Some(to_maker)).unwrap_or(0)
+    };
+    rest.splice(insert_at..insert_at, moved);
+    if rest == *order {
+        return false;
+    }
+    *order = rest;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,5 +796,22 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn reorders_accounts_and_service_groups() {
+        let mk = |id: &str, maker: &str| Plan { id: id.into(), name: id.into(), maker: maker.into(), ..Default::default() };
+        let mut plans = vec![mk("claude-1", "Claude"), mk("claude-2", "Claude"), mk("codex", "Codex"), mk("agy", "Antigravity")];
+        let mut order = vec![];
+        assert!(move_account(&mut order, &plans, "agy", "claude-1"));
+        sort_by_order(&mut plans, &order);
+        assert_eq!(plans.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["agy", "claude-1", "claude-2", "codex"]);
+        // Move entire Claude service group below Codex.
+        assert!(move_maker(&mut order, &plans, "Claude", "Codex"));
+        sort_by_order(&mut plans, &order);
+        assert_eq!(plans.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["agy", "codex", "claude-1", "claude-2"]);
+        // Move Claude service group back above Antigravity.
+        assert!(move_maker(&mut order, &plans, "Claude", "Antigravity"));
+        sort_by_order(&mut plans, &order);
+        assert_eq!(plans.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["claude-1", "claude-2", "agy", "codex"]);
     }
 }
