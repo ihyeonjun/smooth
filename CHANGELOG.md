@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.3c
+
+Custom additions on top of **0.7.2c**:
+
+- **AI limits — Grok**: added native **Grok Build CLI** (`grok.exe usage --json`) background polling showing weekly/monthly plan usage and limited pay-as-you-go extra spending, with a Grok toggle under *Settings → AI limits* and a custom Grok vector logo mark.
+- **Maintenance**: formatted all workspace code to `rustfmt.toml` rules and resolved `clippy` warnings so CI checks pass cleanly.
+
 ## 0.7.2c
 
 Custom additions on top of **0.7.1c**:
