@@ -1,8 +1,6 @@
 //! Loading and running `plugin.toml` mini-widgets from `%LOCALAPPDATA%\Smooth\plugins`.
 use crate::{util, web};
-use serde_json::Value;
-use smooth_core::plugin::{self, PluginDef, PluginState, EXAMPLE_TOML};
-use std::collections::BTreeMap;
+use smooth_core::plugin::{self, PluginData, PluginDef, PluginState, EXAMPLE_TOML};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -75,37 +73,34 @@ pub fn create_example() -> std::io::Result<PathBuf> {
 
 /// Execute one plugin's HTTP requests or local command and evaluate its bar and card templates.
 pub fn run(def: &PluginDef, cwd: &Path, now: i64) -> PluginState {
-    let mut data: BTreeMap<String, Value> = BTreeMap::new();
+    let mut data = PluginData::new();
     if !def.command.is_empty() {
-        match run_command(&def.command, cwd) {
-            Ok(val) => {
-                data.insert("data".into(), val);
-            }
+        match run_command(&def.command, cwd).and_then(|bytes| data.insert_json("data", &bytes)) {
+            Ok(()) => {}
             Err(e) => return PluginState::failed(def.id.clone(), def.name.clone(), def.description.clone(), def.icon.clone(), def.interval, e, now),
         }
     }
     for req in &def.requests {
-        let url = plugin::eval_template(&req.url, &data, now);
+        let url = data.eval_template(&req.url, now);
         if !plugin::allowed_request_url(&url) {
             return PluginState::failed(def.id.clone(), def.name.clone(), def.description.clone(), def.icon.clone(), def.interval, format!("URL not allowed: {url}"), now);
         }
         let method = req.method.to_ascii_uppercase();
-        let headers: Vec<(String, String)> = req.headers.iter().map(|(k, v)| (k.clone(), plugin::eval_template(v, &data, now))).collect();
-        let body = req.body.as_ref().map(|b| plugin::eval_template(b, &data, now));
+        let headers: Vec<(String, String)> = req.headers.iter().map(|(k, v)| (k.clone(), data.eval_template(v, now))).collect();
+        let body = req.body.as_ref().map(|b| data.eval_template(b, now));
         match web::request(&method, &url, &headers, body.as_deref(), HTTP_LIMIT) {
-            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-                Ok(val) => {
-                    data.insert(req.name.clone(), val);
+            Ok(bytes) => {
+                if let Err(e) = data.insert_json(req.name.clone(), &bytes) {
+                    return PluginState::failed(def.id.clone(), def.name.clone(), def.description.clone(), def.icon.clone(), def.interval, e, now);
                 }
-                Err(e) => return PluginState::failed(def.id.clone(), def.name.clone(), def.description.clone(), def.icon.clone(), def.interval, format!("Invalid JSON: {e}"), now),
-            },
+            }
             Err(e) => return PluginState::failed(def.id.clone(), def.name.clone(), def.description.clone(), def.icon.clone(), def.interval, e.message(), now),
         }
     }
-    def.render(&data, now)
+    def.render_data(&data, now)
 }
 
-fn run_command(args: &[String], cwd: &Path) -> Result<Value, String> {
+fn run_command(args: &[String], cwd: &Path) -> Result<Vec<u8>, String> {
     let (program, rest) = args.split_first().ok_or_else(|| "empty command".to_string())?;
     let mut child =
         Command::new(program).args(rest).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
@@ -126,7 +121,7 @@ fn run_command(args: &[String], cwd: &Path) -> Result<Value, String> {
                 if !status.success() {
                     return Err(format!("exit status {}", status.code().unwrap_or(-1)));
                 }
-                return serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("Invalid JSON: {e}"));
+                return Ok(bytes);
             }
             Ok(None) if start.elapsed() >= CMD_TIMEOUT => {
                 let _ = child.kill();

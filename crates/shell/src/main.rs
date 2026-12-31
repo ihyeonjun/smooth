@@ -12,6 +12,7 @@ mod jobs;
 mod layout;
 mod overlay;
 mod pick;
+#[cfg(feature = "render")]
 mod render;
 mod search;
 mod start;
@@ -59,6 +60,7 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
+        #[cfg(feature = "render")]
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");

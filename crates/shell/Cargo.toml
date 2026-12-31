@@ -11,6 +11,9 @@ license.workspace = true
 name = "smooth"
 path = "src/main.rs"
 
+[features]
+render = []
+
 [dependencies]
 smooth-core.workspace = true
 smooth-motion.workspace = true
@@ -22,4 +25,4 @@ windows-core.workspace = true
 windows-numerics.workspace = true
 
 [build-dependencies]
-winresource = "0.1"
+winresource = { version = "0.1", default-features = false }

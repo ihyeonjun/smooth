@@ -278,7 +278,31 @@ pub fn allowed_button_url(url: &str) -> bool {
     (lower.starts_with("https://") && u.len() > 8) || (lower.starts_with("http://") && u.len() > 7)
 }
 
+/// Collected JSON payloads keyed by request name (or `"data"` for a local command).
+#[derive(Default)]
+pub struct PluginData(BTreeMap<String, Value>);
+
+impl PluginData {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Parse a JSON response/output payload and store it under `name`.
+    pub fn insert_json(&mut self, name: impl Into<String>, bytes: &[u8]) -> Result<(), String> {
+        let val: Value = serde_json::from_slice(bytes).map_err(|e| format!("Invalid JSON: {e}"))?;
+        self.0.insert(name.into(), val);
+        Ok(())
+    }
+    /// Evaluate a `{path|filter}` template against the data collected so far.
+    pub fn eval_template(&self, template: &str, now: i64) -> String {
+        eval_template(template, &self.0, now)
+    }
+}
+
 impl PluginDef {
+    /// Evaluate bar pieces and card blocks against collected [`PluginData`].
+    pub fn render_data(&self, data: &PluginData, now: i64) -> PluginState {
+        self.render(&data.0, now)
+    }
     /// Evaluate bar pieces and card blocks against fetched JSON `data`.
     pub fn render(&self, data: &BTreeMap<String, Value>, now: i64) -> PluginState {
         let bar = self
