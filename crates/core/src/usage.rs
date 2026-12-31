@@ -339,6 +339,40 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
 }
 
+/// What the Antigravity CLI `statusLine` writes to `~/.ai-quota-monitor/agy-status.json`.
+pub fn antigravity_status(json: &str, fallback_seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json.trim()).ok()?;
+    let seen = v.get("updatedAt").and_then(moment).unwrap_or(fallback_seen);
+    let quota = v.get("quota")?.as_object()?;
+    let mut windows: Vec<Window> = quota
+        .iter()
+        .filter(|(k, _)| k.to_ascii_lowercase().starts_with("gemini"))
+        .filter_map(|(k, b)| {
+            let rem = num(b, &["remaining_fraction"])?;
+            let used = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32;
+            if !used.is_finite() {
+                return None;
+            }
+            let lower = k.to_ascii_lowercase();
+            let length = if lower.ends_with("5h") {
+                5 * 3600
+            } else if lower.ends_with("weekly") {
+                7 * DAY
+            } else if lower.ends_with("daily") {
+                DAY
+            } else if lower.ends_with("monthly") {
+                30 * DAY
+            } else {
+                0
+            };
+            let resets_at = b.get("reset_time").and_then(moment).or_else(|| num(b, &["reset_in_seconds"]).map(|s| seen + secs(s))).unwrap_or(0);
+            Some(Window { label: String::new(), used, resets_at, length, worth: None })
+        })
+        .collect();
+    windows.sort_by_key(|w| if w.length == 0 { i64::MAX } else { w.length });
+    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
+}
+
 /// What `grok usage --json` reports for the signed-in Grok Build account.
 pub fn grok(json: &str, seen: i64) -> Option<Plan> {
     let trimmed = json.trim();
@@ -752,6 +786,24 @@ mod tests {
         ] {
             assert_eq!(antigravity(bad, 0), None, "{bad}");
         }
+    }
+    #[test]
+    fn reads_antigravity_status_file() {
+        let json = r#"{
+            "updatedAt": "2026-12-31T01:52:26.6064246Z",
+            "quota": {
+                "3p-5h": { "remaining_fraction": 1 },
+                "gemini-weekly": { "remaining_fraction": 0.61, "reset_time": "2027-01-04T23:53:00Z", "reset_in_seconds": 424833 },
+                "gemini-5h": { "remaining_fraction": 0.52, "reset_time": "2026-12-31T04:48:28Z", "reset_in_seconds": 10561 }
+            }
+        }"#;
+        let p = antigravity_status(json, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str()), ("antigravity", "Antigravity", "Antigravity"));
+        assert!(p.seen > 1_790_000_000);
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!((p.windows[0].used.round() as i32, p.windows[0].length), (48, 5 * 3600));
+        assert_eq!((p.windows[1].used.round() as i32, p.windows[1].length), (39, 7 * DAY));
+        assert_eq!(antigravity_status(r#"{"quota":{"3p-5h":{"remaining_fraction":0.5}}}"#, 0), None);
     }
     #[test]
     fn reads_grok_usage() {

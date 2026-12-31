@@ -52,11 +52,12 @@ pub struct Stats {
     /// The one that stands for all comes first.
     pub gpus: Vec<Gpu>,
 }
-/// What is wanted besides the load of the processor, the memory and the traffic.
+/// What is wanted besides the load of the processor and the memory.
 #[derive(Clone, Debug, Default)]
 pub struct Ask {
     pub disks: bool,
     pub disk_activity: bool,
+    pub network: bool,
     /// Which network adapter; empty for the one that leads to the internet.
     pub adapter: String,
     pub gpu: bool,
@@ -132,10 +133,17 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (traffic, adapter) = traffic(&ask.adapter);
-        let now = Instant::now();
-        let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
-        let (down, up) = self.net.speed(traffic, secs);
+        let (down, up, adapter) = if ask.network {
+            let (traffic, adapter) = traffic(&ask.adapter);
+            let now = Instant::now();
+            let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
+            let (down, up) = self.net.speed(traffic, secs);
+            (down, up, adapter)
+        } else {
+            self.net_at = None;
+            self.net = Flow::default();
+            (0.0, 0.0, String::new())
+        };
         let mut list = if ask.disks { disks() } else { vec![] };
         if ask.disk_activity && !list.is_empty() {
             self.activity(&mut list);
@@ -433,8 +441,10 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
+        s.net_at = Some(Instant::now());
         let out = s.sample(&Ask::default());
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
+        assert!(out.adapter.is_empty() && s.net_at.is_none());
     }
 }

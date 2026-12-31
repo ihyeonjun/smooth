@@ -107,8 +107,16 @@ pub fn front_is_locked() -> bool {
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
 fn set_aside(h: HWND) -> bool {
-    let ask = || unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) };
-    store_app_above(h) && ask().is_ok_and(|here| here.as_bool())
+    if !store_app_above(h) {
+        return false;
+    }
+    thread_local! {
+        static DESKTOPS: OnceCell<Option<IVirtualDesktopManager>> = const { OnceCell::new() };
+    }
+    DESKTOPS.with(|cell| {
+        let mgr = cell.get_or_init(|| unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok() });
+        mgr.as_ref().and_then(|m| unsafe { m.IsWindowOnCurrentVirtualDesktop(h).ok() }).is_some_and(|here| here.as_bool())
+    })
 }
 
 /// A window that is there to stay, and not a menu or the like?

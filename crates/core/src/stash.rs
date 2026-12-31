@@ -432,7 +432,55 @@ impl Transform {
         if text.is_empty() || text.len() > 256_000 {
             return vec![];
         }
-        Self::ALL.into_iter().filter(|t| t.apply(text).is_some()).collect()
+        let mut out = Vec::with_capacity(6);
+        // Parse JSON at most once for both JsonPretty and JsonMinify.
+        let trimmed = text.trim();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                if serde_json::to_string_pretty(&val).is_ok_and(|s| s != text) {
+                    out.push(Transform::JsonPretty);
+                }
+                if serde_json::to_string(&val).is_ok_and(|s| s != text) {
+                    out.push(Transform::JsonMinify);
+                }
+            }
+        }
+        if can_url_decode(text) {
+            out.push(Transform::UrlDecode);
+        }
+        if can_url_encode(text) {
+            out.push(Transform::UrlEncode);
+        }
+        if base64_decode(text).is_some_and(|s| s != text) {
+            out.push(Transform::Base64Decode);
+        }
+        // Base64 of any non-empty UTF-8 string is strictly longer than the input.
+        if text.len() <= 8192 {
+            out.push(Transform::Base64Encode);
+        }
+        let mixed_eol = has_mixed_eol(text);
+        if trimmed.len() != text.len() || mixed_eol || trimmed.lines().any(|l| l.trim_end().len() != l.len()) {
+            out.push(Transform::Trim);
+        }
+        if text.contains('\n') {
+            let lines: Vec<&str> = text.lines().collect();
+            if lines.len() >= 2 {
+                let trailing_eol = text.ends_with('\n');
+                if trailing_eol || mixed_eol || lines.windows(2).any(|w| cmp_lower(w[0], w[1]).is_gt()) {
+                    out.push(Transform::Sort);
+                }
+                if trailing_eol || mixed_eol || has_duplicate(&lines) {
+                    out.push(Transform::Dedupe);
+                }
+            }
+        }
+        if text.chars().any(|c| c.to_uppercase().ne([c])) {
+            out.push(Transform::Upper);
+        }
+        if text.chars().any(|c| c.to_lowercase().ne([c])) {
+            out.push(Transform::Lower);
+        }
+        out
     }
 }
 
@@ -580,6 +628,45 @@ fn sort_lines(text: &str) -> Option<String> {
     }
     lines.sort_by_key(|l| l.to_lowercase());
     Some(lines.join(sep))
+}
+
+fn has_mixed_eol(text: &str) -> bool {
+    text.contains("\r\n") && text.as_bytes().windows(2).any(|w| w[0] != b'\r' && w[1] == b'\n')
+}
+
+fn cmp_lower(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
+fn has_duplicate(lines: &[&str]) -> bool {
+    let mut seen = HashSet::with_capacity(lines.len());
+    lines.iter().any(|l| !seen.insert(*l))
+}
+
+fn can_url_decode(text: &str) -> bool {
+    let b = text.as_bytes();
+    let has_pct_hex = b.windows(3).any(|w| w[0] == b'%' && hex_val(w[1]).is_some() && hex_val(w[2]).is_some());
+    has_pct_hex && url_decode(text).is_some_and(|s| s != text)
+}
+
+fn can_url_encode(text: &str) -> bool {
+    if text.len() > 8192 {
+        return false;
+    }
+    let t = text.trim();
+    let is_url = ["https://", "http://"].iter().any(|s| t.get(..s.len()).is_some_and(|p| p.eq_ignore_ascii_case(s)));
+    if is_url && t.contains('%') {
+        return false;
+    }
+    text.bytes().any(|b| {
+        !(b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || (is_url && matches!(b, b':' | b'/' | b'?' | b'#' | b'[' | b']' | b'@' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'=')))
+    })
 }
 
 fn dedupe_lines(text: &str) -> Option<String> {
@@ -841,5 +928,38 @@ mod tests {
         assert_eq!(Transform::Upper.apply("smooth").as_deref(), Some("SMOOTH"));
         assert_eq!(Transform::Upper.apply("한글 123"), None);
         assert_eq!(Transform::Lower.apply("SMOOTH").as_deref(), Some("smooth"));
+    }
+    #[test]
+    fn available_matches_apply_exactly() {
+        let samples = [
+            "",
+            "hello",
+            "HELLO",
+            "Hello World",
+            "한글 123",
+            "Straße",
+            r#"{"a":1,"b":[2,3]}"#,
+            "{\n  \"a\": 1\n}",
+            "  {\"a\":1}  ",
+            "[1,2,3]",
+            "not { json",
+            "https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B8%80",
+            "https://ko.wikipedia.org/wiki/한글",
+            "https://example.com/a/b?x=1&y=2",
+            "SGVsbG8sIFNtb290aCE=",
+            "a\nb\nc",
+            "b\nA\nc",
+            "a\nb\na",
+            "a\r\nb\nc",
+            "a\r\nb\r\n",
+            "  hi  \n  there   \n",
+            "alpha\nBeta\ngamma",
+            "single_word_123",
+            "%ZZ not hex",
+        ];
+        for s in samples {
+            let expected: Vec<Transform> = Transform::ALL.into_iter().filter(|t| t.apply(s).is_some()).collect();
+            assert_eq!(Transform::available(s), expected, "mismatch for {s:?}");
+        }
     }
 }

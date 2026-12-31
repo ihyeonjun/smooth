@@ -15,9 +15,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -625,15 +623,23 @@ pub fn agents(link: &Link, by: Maker) {
         link.send(Msg::Agents(by, all, files));
     });
 }
+struct LimitsRead {
+    all: Vec<Plan>,
+    found: Found,
+    agy_exe: Option<PathBuf>,
+    grok_exe: Option<PathBuf>,
+    agy_fresh: bool,
+}
+
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
 pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
-        let Some((all, found)) = read_limits(&cfg) else { return };
-        let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
+        let Some(r) = read_limits(&cfg) else { return };
+        let seen = |id: &str| r.all.iter().find(|p| p.id == id).map(|p| p.seen);
         let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
         // Nobody waits for the answers.
-        link.send(Msg::Limits(all, found));
+        link.send(Msg::Limits(r.all, r.found));
         let mut new = false;
         for (who, wanted, seen) in asks {
             if wanted {
@@ -643,15 +649,20 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
             }
         }
         if cfg.antigravity {
-            if let Some(exe) = antigravity_exe() {
-                new |= cli_poll(&AGY, &exe, usage::antigravity);
+            // Prefer the statusLine file (`agy-status.json`); fall back to spawning `agy` only when missing or stale.
+            if !r.agy_fresh && by != Audience::Nobody {
+                if let Some(exe) = r.agy_exe.as_deref() {
+                    new |= cli_poll(&AGY, exe, by, None, usage::antigravity);
+                }
             }
         } else {
             cli_forget(&AGY);
         }
         if cfg.grok {
-            if let Some(exe) = grok_exe() {
-                new |= cli_poll(&GROK, &exe, usage::grok);
+            if by != Audience::Nobody {
+                if let Some(exe) = r.grok_exe.as_deref() {
+                    new |= cli_poll(&GROK, exe, by, Some(grok_activity_stamp()), usage::grok);
+                }
             }
         } else {
             cli_forget(&GROK);
@@ -662,7 +673,7 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
-fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
+fn read_limits(cfg: &Ai) -> Option<LimitsRead> {
     let app = claude_app_file();
     let claude = app.is_some();
     let mut all = vec![];
@@ -686,11 +697,21 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
             all.extend(asked.filter(|_| cfg.ask_codex));
         }
     }
-    let antigravity = antigravity_exe().is_some();
+    let agy_status_path = antigravity_status_file();
+    let agy_exe = antigravity_exe();
+    let antigravity = agy_status_path.is_some() || agy_exe.is_some();
+    let mut agy_fresh = false;
     if cfg.antigravity {
+        if let Some(plan) = agy_status_path.and_then(antigravity_status) {
+            let now = os::util::now();
+            let expired = plan.windows.iter().any(|w| w.resets_at > 0 && w.resets_at <= now && plan.seen < w.resets_at);
+            agy_fresh = !expired && now - plan.seen < 15 * 60;
+            all.push(plan);
+        }
         all.extend(cli_known(&AGY));
     }
-    let grok = grok_exe().is_some();
+    let grok_exe = grok_exe();
+    let grok = grok_exe.is_some();
     if cfg.grok {
         all.extend(cli_known(&GROK));
     }
@@ -713,7 +734,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         all.extend(own);
     }
     // A slow custom source may have kept this worker alive across an account switch.
-    (since() == codex_since).then(|| (usage::in_order(usage::merge(all)), found))
+    (since() == codex_since).then(|| LimitsRead { all: usage::in_order(usage::merge(all)), found, agy_exe, grok_exe, agy_fresh })
 }
 /// Tells when a file with limits of one's own changes, for as long as the answer is kept. Others may be written all the time next to it.
 pub fn watch_source(link: &Link, path: &str) -> Option<os::files::Watch> {
@@ -823,38 +844,98 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     plan
 }
 
+/// Where the Antigravity CLI `statusLine` writes live quota snapshots (`~/.ai-quota-monitor/agy-status.json`).
+fn antigravity_status_file() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".ai-quota-monitor").join("agy-status.json");
+    p.is_file().then_some(p)
+}
+fn antigravity_status(path: PathBuf) -> Option<Plan> {
+    type Dated = (PathBuf, i64, u64);
+    static KEPT: Mutex<Option<(Dated, Option<Plan>)>> = Mutex::new(None);
+    let m = path.metadata().ok()?;
+    let stamp = (path.clone(), age(&path).unwrap_or(0), m.len());
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((_, plan)) = kept.as_ref().filter(|k| k.0 == stamp) {
+        return plan.clone();
+    }
+    let plan = os::util::read(&path).and_then(|t| usage::antigravity_status(&t, stamp.1));
+    *kept = Some((stamp, plan.clone()));
+    plan
+}
+
+struct ExeCache {
+    path: Option<PathBuf>,
+    at: Option<Instant>,
+}
+impl ExeCache {
+    const fn new() -> Self {
+        Self { path: None, at: None }
+    }
+}
+static AGY_EXE: Mutex<ExeCache> = Mutex::new(ExeCache::new());
+static GROK_EXE: Mutex<ExeCache> = Mutex::new(ExeCache::new());
+
+fn cached_exe(cache: &Mutex<ExeCache>, find: fn() -> Option<PathBuf>) -> Option<PathBuf> {
+    const RECHECK_SECS: u64 = 300;
+    let mut c = cache.lock().unwrap();
+    if let Some(p) = &c.path {
+        if p.is_file() {
+            return Some(p.clone());
+        }
+    } else if c.at.is_some_and(|t| t.elapsed().as_secs() < RECHECK_SECS) {
+        return None;
+    }
+    let found = find();
+    c.path = found.clone();
+    c.at = Some(Instant::now());
+    found
+}
+
 /// Where the Antigravity CLI (`agy.exe`) lives on this PC.
 fn antigravity_exe() -> Option<PathBuf> {
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let p = PathBuf::from(local).join("agy").join("bin").join("agy.exe");
-        if p.is_file() {
-            return Some(p);
+    cached_exe(&AGY_EXE, || {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let p = PathBuf::from(local).join("agy").join("bin").join("agy.exe");
+            if p.is_file() {
+                return Some(p);
+            }
         }
-    }
-    find_on_path("agy.exe")
+        find_on_path("agy.exe")
+    })
 }
 /// Where the Grok Build CLI (`grok.exe`) lives on this PC.
 fn grok_exe() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let p = PathBuf::from(home).join(".grok").join("bin").join("grok.exe");
-        if p.is_file() {
-            return Some(p);
+    cached_exe(&GROK_EXE, || {
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            let p = PathBuf::from(home).join(".grok").join("bin").join("grok.exe");
+            if p.is_file() {
+                return Some(p);
+            }
         }
-    }
-    find_on_path("grok.exe")
+        find_on_path("grok.exe")
+    })
 }
 fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
 }
+/// Lightweight mtime check on Grok's local session/log state to avoid polling when Grok is idle.
+fn grok_activity_stamp() -> (Option<i64>, Option<i64>) {
+    let Some(home) = std::env::var_os("USERPROFILE") else {
+        return (None, None);
+    };
+    let root = PathBuf::from(home).join(".grok");
+    (age(&root.join("active_sessions.json")), age(&root.join("logs")))
+}
 struct CliCache {
     plan: Option<Plan>,
     at: Option<Instant>,
+    stamp: Option<(Option<i64>, Option<i64>)>,
     busy: bool,
 }
 impl CliCache {
     const fn new() -> Self {
-        Self { plan: None, at: None, busy: false }
+        Self { plan: None, at: None, stamp: None, busy: false }
     }
 }
 static AGY: Mutex<CliCache> = Mutex::new(CliCache::new());
@@ -866,24 +947,47 @@ fn cli_forget(cache: &Mutex<CliCache>) {
     let mut k = cache.lock().unwrap();
     k.at = None;
     k.plan = None;
+    k.stamp = None;
 }
-/// Runs `<exe> usage --json` without flashing a console window, cached for three minutes.
-/// Returns `true` when new limits were fetched.
-fn cli_poll(cache: &Mutex<CliCache>, exe: &Path, parse: fn(&str, i64) -> Option<Plan>) -> bool {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const REFRESH_SECS: u64 = 180;
+/// Runs `<exe> usage --json` via `os::ask::talk` (Job Object, no console window, no busy polling).
+/// Respects `Audience` and optional local activity stamp to avoid unnecessary background process spawns.
+fn cli_poll(cache: &Mutex<CliCache>, exe: &Path, by: Audience, activity: Option<(Option<i64>, Option<i64>)>, parse: fn(&str, i64) -> Option<Plan>) -> bool {
+    const PANEL_SECS: u64 = 180;
+    const BAR_FALLBACK_SECS: u64 = 900;
+    const IDLE_FALLBACK_SECS: u64 = 1800;
     const TIMEOUT_SECS: u64 = 15;
+    if by == Audience::Nobody {
+        return false;
+    }
+    let now = os::util::now();
     {
         let mut k = cache.lock().unwrap();
-        if k.busy || k.at.is_some_and(|t| t.elapsed().as_secs() < REFRESH_SECS) {
+        if k.busy {
             return false;
+        }
+        if let Some(at) = k.at {
+            let elapsed = at.elapsed().as_secs();
+            if elapsed < PANEL_SECS {
+                return false;
+            }
+            if by == Audience::Bar {
+                let reset_passed = k.plan.as_ref().is_some_and(|p| p.windows.iter().any(|w| w.resets_at > 0 && w.resets_at <= now && p.seen < w.resets_at));
+                let due = match activity {
+                    Some(stamp) => stamp != k.stamp.unwrap_or((None, None)) || reset_passed || elapsed >= IDLE_FALLBACK_SECS,
+                    None => reset_passed || elapsed >= BAR_FALLBACK_SECS,
+                };
+                if !due {
+                    return false;
+                }
+            }
         }
         k.busy = true;
     }
-    let fresh = run_usage_cli(exe, CREATE_NO_WINDOW, Duration::from_secs(TIMEOUT_SECS)).and_then(|out| parse(&out, os::util::now()));
+    let fresh = run_usage_cli(exe, Duration::from_secs(TIMEOUT_SECS)).and_then(|out| parse(&out, os::util::now()));
     let mut k = cache.lock().unwrap();
     k.busy = false;
     k.at = Some(Instant::now());
+    k.stamp = activity;
     if let Some(p) = fresh {
         let changed = k.plan.as_ref() != Some(&p);
         k.plan = Some(p);
@@ -891,29 +995,18 @@ fn cli_poll(cache: &Mutex<CliCache>, exe: &Path, parse: fn(&str, i64) -> Option<
     }
     false
 }
-fn run_usage_cli(exe: &Path, flags: u32, timeout: Duration) -> Option<String> {
-    use std::io::Read;
-    let mut child = Command::new(exe).args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(flags).spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
+fn run_usage_cli(exe: &Path, timeout: Duration) -> Option<String> {
+    let dir = exe.parent().unwrap_or_else(|| Path::new("."));
+    let mut out = String::new();
+    let ok = os::ask::talk(exe, &["usage", "--json"], dir, timeout, None, |line| {
+        if !out.is_empty() {
+            out.push('\n');
         }
-    };
-    let out = reader.join().ok()?;
-    status.filter(|s| s.success()).map(|_| out)
+        out.push_str(line);
+        os::ask::Next::Listen
+    })
+    .ok()?;
+    ok.then_some(out)
 }
 
 static LOOK: AtomicU64 = AtomicU64::new(0);

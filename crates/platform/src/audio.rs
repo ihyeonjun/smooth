@@ -598,8 +598,13 @@ impl Dance {
 
 /// Loudness of five bands in dB, from the last `N` samples.
 fn bands(ring: &[f32], at: usize, rate: f32) -> [f32; BANDS] {
-    let mut re: Vec<f32> = (0..N).map(|i| ring[(at + i) % N] * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())).collect();
-    let mut im = vec![0f32; N];
+    static HANN: std::sync::OnceLock<[f32; N]> = std::sync::OnceLock::new();
+    let hann = HANN.get_or_init(|| std::array::from_fn(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()));
+    let mut re = [0f32; N];
+    for (i, w) in hann.iter().enumerate() {
+        re[i] = ring[(at + i) % N] * *w;
+    }
+    let mut im = [0f32; N];
     fft(&mut re, &mut im);
     const EDGES: [f32; BANDS + 1] = [50.0, 160.0, 400.0, 1000.0, 3000.0, 10000.0];
     std::array::from_fn(|b| {

@@ -366,7 +366,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             }
             None if i.link().is_some() => {
                 let (t, w) = (t.trim(), a.w - 24.0);
-                let code = smooth_core::qr::code(t).filter(|_| st.peek);
+                let code = st.peek.then(|| smooth_core::qr::code(t)).flatten();
                 let h = ui.p.height(t, 12.5, 400, w).min(if code.is_some() { 36.0 } else { 120.0 });
                 // For the camera of a phone, so as large as there is room for.
                 let mark = if code.is_some() { (a.h - 16.0 - 24.0 - 4.0 - h).clamp(72.0, 300.0) } else { 72.0 };

@@ -1,13 +1,9 @@
 //! Loading and running `plugin.toml` mini-widgets from `%LOCALAPPDATA%\Smooth\plugins`.
-use crate::{util, web};
+use crate::{ask, util, web};
 use smooth_core::plugin::{self, PluginData, PluginDef, PluginState, EXAMPLE_TOML};
-use std::io::Read;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const HTTP_LIMIT: usize = 1 << 20;
 const CMD_LIMIT: usize = 256 << 10;
 const CMD_TIMEOUT: Duration = Duration::from_secs(15);
@@ -102,34 +98,26 @@ pub fn run(def: &PluginDef, cwd: &Path, now: i64) -> PluginState {
 
 fn run_command(args: &[String], cwd: &Path) -> Result<Vec<u8>, String> {
     let (program, rest) = args.split_first().ok_or_else(|| "empty command".to_string())?;
-    let mut child =
-        Command::new(program).args(rest).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().ok_or_else(|| "no stdout".to_string())?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.take(CMD_LIMIT as u64 + 1).read_to_end(&mut buf);
-        buf
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let bytes = reader.join().unwrap_or_default();
-                if bytes.len() > CMD_LIMIT {
-                    return Err("command output too large".into());
-                }
-                if !status.success() {
-                    return Err(format!("exit status {}", status.code().unwrap_or(-1)));
-                }
-                return Ok(bytes);
-            }
-            Ok(None) if start.elapsed() >= CMD_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("command timed out".into());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(e.to_string()),
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
+    let mut too_large = false;
+    let ok = ask::talk(Path::new(program), &rest, cwd, CMD_TIMEOUT, None, |line| {
+        if !out.is_empty() {
+            out.push(b'\n');
         }
+        out.extend_from_slice(line.as_bytes());
+        if out.len() > CMD_LIMIT {
+            too_large = true;
+            return ask::Next::End;
+        }
+        ask::Next::Listen
+    })
+    .map_err(|e| e.to_string())?;
+    if too_large {
+        return Err("command output too large".into());
     }
+    if !ok {
+        return Err("command timed out".into());
+    }
+    Ok(out)
 }

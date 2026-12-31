@@ -936,11 +936,12 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
+                let (disk, gpu, net) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu), self.shows(|i| i == Island::Network));
                 let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
+                    network: widget == Some(Island::Network) || net,
                     adapter: self.st.cfg.bar.adapter.clone(),
                     gpu: card || gpu,
                     card: self.st.cfg.bar.card.clone(),
@@ -1114,7 +1115,6 @@ impl App {
                 let active = self.st.cfg.bar.zone(Island::Plugins).is_some() || matches!(self.panel(), Some(What::Widget(Island::Plugins) | What::Settings(Page::Feeds)));
                 if active {
                     jobs::plugins(&self.link, self.st.cfg.feeds.disabled_plugins.clone(), self.st.plugins.clone(), false);
-                    self.after(Tick::Plugins, 15_000);
                 }
             }
             Tick::Limits => {
@@ -1145,9 +1145,6 @@ impl App {
             Tick::Save => self.save(),
             Tick::Reread => {
                 self.reread();
-                if self.st.cfg.bar.zone(Island::Plugins).is_some() {
-                    self.later(Tick::Plugins, 0);
-                }
             }
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
@@ -1896,9 +1893,23 @@ impl App {
                 }
             }
             Msg::Plugins(_, v) => {
+                let now = util::now();
+                let next_secs = v
+                    .iter()
+                    .filter(|p| p.enabled && !st.cfg.feeds.disabled_plugins.iter().any(|d| d == &p.id))
+                    .map(|p| {
+                        let due = if p.updated_at > 0 { (p.updated_at + p.interval as i64 - now).max(15) as u64 } else { p.interval.max(15) };
+                        due.clamp(15, 3600)
+                    })
+                    .min();
                 if st.plugins != v {
                     st.plugins = v;
                     self.dirty |= topic::PLUGINS;
+                }
+                if let Some(secs) = next_secs {
+                    if self.st.cfg.bar.zone(Island::Plugins).is_some() || matches!(self.panel(), Some(What::Widget(Island::Plugins) | What::Settings(Page::Feeds))) {
+                        self.after(Tick::Plugins, secs * 1000);
+                    }
                 }
             }
             Msg::Limits(mut accounts, found) => {
@@ -2498,7 +2509,22 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
-        let scaled = wins::scaled();
+        // `wins::scaled` enumerates all top-level windows for Lossless Scaling; throttle to >= 1s during 60ms drag bursts.
+        let scaled = {
+            use std::cell::RefCell;
+            thread_local! {
+                static SCALED: RefCell<Option<(Instant, Vec<isize>)>> = const { RefCell::new(None) };
+            }
+            SCALED.with(|c| {
+                let mut g = c.borrow_mut();
+                if let Some((_, v)) = g.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(1)) {
+                    return v.clone();
+                }
+                let v = wins::scaled();
+                *g = Some((Instant::now(), v.clone()));
+                v
+            })
+        };
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
