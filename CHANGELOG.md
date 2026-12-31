@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.4c
+
+Custom changes on top of **0.7.3c**:
+
+- **AI limits & Agents**: removed unused **T3 Code** and **Orca** integrations (usage parsers, local DB/WSL polling, settings toggles, and unused translation strings) while keeping Claude, Codex, Antigravity, Grok, custom sources, and Copilot/OpenCode agent support intact.
+- **Docs & formatting**: updated `README.md` and `docs/DESIGN.md` to reflect the current providers and formatted workspace files to `rustfmt.toml`.
+
 ## 0.7.3c
 
 Custom additions on top of **0.7.2c**:
