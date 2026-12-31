@@ -637,7 +637,7 @@ impl App {
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             // One inside it leaves it open, or nobody could reach its buttons.
-            if self.soft && slot != Slot::Pop {
+            if self.soft && !tip_inside_soft(slot, own) {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
@@ -2509,6 +2509,11 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+/// Whether a tooltip in `slot` belongs inside the currently open soft panel (which may float in `Slot::Pop` or grow out of `own`).
+fn tip_inside_soft(slot: Slot, own: Option<Island>) -> bool {
+    slot == Slot::Pop || matches!(slot, Slot::Bar(i) if own == Some(i))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2604,5 +2609,12 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+    #[test]
+    fn tip_inside_grown_soft_panel_keeps_it_open() {
+        assert!(tip_inside_soft(Slot::Pop, None));
+        assert!(tip_inside_soft(Slot::Bar(Island::Pill), Some(Island::Pill)));
+        assert!(!tip_inside_soft(Slot::Bar(Island::Status), Some(Island::Pill)));
+        assert!(!tip_inside_soft(Slot::Bar(Island::Pill), None));
     }
 }
