@@ -470,11 +470,8 @@ themselves, such as `node_modules`, are left out.
 
 ## Limits and faces
 
-Plan limits are read, not asked for, unless the user wants it (below). `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
-`~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
-line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), the readings Orca keeps in `%APPDATA%\orca` (off at first; of each service only the account it read last), and files or addresses in a format of our own. A folder with such a file is watched, so that a change shows at once. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. When its `desktop-settings.json` says that it
-works in WSL, `wsl.exe` reads the same files there, every five minutes at most and only while that distribution runs: looking must not start it. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+Plan limits are read, not asked for, unless the user wants it (below). `core/usage.rs` turns each source into the same accounts: the sessions Codex writes down, what Claude Code hands to its status
+line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), what the Antigravity and Grok CLIs report, and files or addresses in a format of our own. A folder with such a file is watched, so that a change shows at once. The same account from two sources is one account, with the newer numbers. Numbers, bars and rings say what is left, unless the settings ask for what is used.
 
 Who has several accounts of Claude gives each a folder with `CLAUDE_CONFIG_DIR`, and the status line of each writes a file of its own, named after that
 folder. A session that waits keeps repeating the limits it heard last, so a reading only counts if it is not what the same session said before.
@@ -489,11 +486,6 @@ thirty while they are only on the bar, and not when a file has newer ones. `plat
 live in a job that ends them with everything they started. Neither the keys they sign in with nor the addresses they call are any business of Smooth: a service that has no such
 command, or whose terms do not allow another program to start it, is left out.
 
-The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
-database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
-titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
-understand is the same as none. One inside WSL is not read: SQLite cannot lock it from Windows, and without the lock it could be damaged.
-
 The sessions of GitHub Copilot come from `~/.copilot/session-state` (or `COPILOT_HOME`), where each has a folder with a list of events that only
 grows. `core/copilot.rs` follows it: a session is done when an answer ends that wants no tool, and it waits while a question or a request for
 permission has no answer. It reads the kinds and numbers of events and skips the words. Lists can have hundreds of megabytes, so the first look is at
@@ -501,7 +493,7 @@ the end only, and later ones at what was added. The files of the last two days a
 A crash leaves no event, so a session goes on only as long as the process named in its `inuse.<number>.lock` lives. That process and those that
 started it also lead to the window: the one of the app, or the terminal. Nothing is looked for while this is off.
 
-OpenCode keeps its sessions in `~/.local/share/opencode/opencode.db`, which is read the way the database of T3 Code is. Since its version 2 a session
+OpenCode keeps its sessions in `~/.local/share/opencode/opencode.db`, which is opened read-only and only for the length of one query after its write-ahead log has changed; a database this does not understand is the same as none. Since its version 2 a session
 says itself how it goes; before that its last message tells. A run nobody has heard of for a while counts as over. What it needs permission for is only
 in its memory, so its own notifications are not held back. OpenChamber lets OpenCode do the work, so its sessions are among them.
 

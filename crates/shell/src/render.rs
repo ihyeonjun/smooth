@@ -583,7 +583,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
-                (st.cfg.alerts.agents, st.cfg.alerts.copilot) = (Agents::All, Agents::All);
+                st.cfg.alerts.copilot = Agents::All;
                 if mode != "code" {
                     st.code = None;
                 }
@@ -777,7 +777,7 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
+    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::Copilot, within: vec![] }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -1189,7 +1189,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), claude: true, copilot: true, opencode: true, ..Default::default() };
+    st.found = crate::jobs::Found { claude: true, copilot: true, opencode: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

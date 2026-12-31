@@ -65,11 +65,11 @@ Tapping a text field calls the keyboard of Windows, and the bar and its panels m
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. Those who want more on the bar can have a ring with the symbol of the service for each account, numbers, names, and the session together
-with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Orca, or [any file or address of your own](#limits-from-anywhere).
+with the week. With many accounts the panel can put those of one service together. The numbers come from what other programs keep on your computer:
+the Claude app, Claude Code, Codex, Antigravity, Grok, or [any file or address of your own](#limits-from-anywhere).
 
-**Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
-permission, and a click opens that thread. Sessions of GitHub Copilot, in its app or in a terminal, and those of OpenCode or OpenChamber can do the same. Off until you switch it on
+**Agents.** The pill can tell you when a session of GitHub Copilot, in its app or in a terminal, or one of OpenCode or OpenChamber is done, has a question or needs your
+permission, and a click opens it. Off until you switch it on
 under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
@@ -235,8 +235,8 @@ else talks to the network only once you switch it on:
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture
 you drag out or open is an ordinary file from then on. The list can be switched off, and
-leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
-switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
+leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files the Claude app and Codex
+keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
 also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
 and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
@@ -252,7 +252,7 @@ A program in the place of the taskbar sees more than most. None of this leaves y
 - **Screen.** Windows draws the previews of windows itself, without giving Smooth the pictures. Only the colour picker looks at the screen, at the one point
   under the pointer.
 - **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads if you want to be told, the lists of games of Steam, and
-  what T3 Code, the Claude app, Codex, Copilot, OpenCode and Orca keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
+  what the Claude app, Codex, Copilot and OpenCode keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
   file beside it, and the shortcut to a recent file that you take off the list.
 
 ## Several accounts of Claude Code

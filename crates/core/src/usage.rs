@@ -5,11 +5,9 @@ use serde_json::Value;
 
 mod asked;
 mod money;
-mod orca;
 mod saved;
 pub use asked::{claude_report, codex_report, Report};
 pub use money::Money;
-pub use orca::orca;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
@@ -375,61 +373,10 @@ pub(super) fn grok_value(v: &Value, id: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: id.into(), name: "Grok".into(), maker: "Grok".into(), windows, seen, ..Default::default() })
 }
 
-/// One of the files in which T3 Code keeps what it knows about a provider.
-pub fn t3(json: &str) -> Option<Plan> {
-    let v: Value = serde_json::from_str(json).ok()?;
-    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
-    if v.get("enabled").and_then(Value::as_bool) == Some(false) {
-        return None;
-    }
-    let limits = v.get("usageLimits")?;
-    let windows: Vec<_> = limits
-        .get("windows")?
-        .as_array()?
-        .iter()
-        .filter_map(|w| {
-            let label = w.get("label").and_then(Value::as_str).unwrap_or_default();
-            Some(Window {
-                label: if ["", "Session", "Weekly", "Monthly", "Overall"].contains(&label) { String::new() } else { label.into() },
-                used: percentage(w, &["usedPercent"])?,
-                resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
-                length: length(num(w, &["windowDurationMins"])),
-                worth: None,
-            })
-        })
-        .collect();
-    let (driver, instance) = (text("driver"), text("instanceId"));
-    let maker = match driver {
-        "claudeAgent" => "Claude".into(),
-        "opencode" => "OpenCode".into(),
-        d => crate::i18n::capital(d),
-    };
-    let id = match instance {
-        "claudeAgent" => "claude",
-        "" => driver,
-        i => i,
-    };
-    if windows.is_empty() || id.is_empty() {
-        return None;
-    }
-    Some(Plan {
-        id: id.into(),
-        name: if text("displayName").is_empty() { maker.clone() } else { text("displayName").into() },
-        maker,
-        windows,
-        balance: None,
-        seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
-        spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
-    })
-}
-
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "maker": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}],
 /// "balance": 12.5, "currency": "USD"}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
-    if let Some(p) = t3(json) {
-        return vec![p];
-    }
     let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
     let saved = saved::plans(&v, from, seen);
     if !saved.is_empty() {
@@ -553,10 +500,6 @@ mod tests {
         let codex_old = r#"{"payload":{"rate_limits":{"primary":{"used_percent":"12.5","resets_at":400}}}}"#;
         let codex_new = r#"{"payload":{"rate_limits":{"primary":{"used_percent":"inf","resets_at":600}}}}"#;
         assert_eq!(codex(&format!("{codex_old}\n{codex_new}"), 100).unwrap().windows, [win(12.5, 400, 18000)]);
-        let t3_json = r#"{"driver":"cursor","usageLimits":{"windows":[{"label":"Weekly","usedPercent":1e100},{"label":"Session","usedPercent":"20"}]}}"#;
-        let p = t3(t3_json).unwrap();
-        assert_eq!(p.windows.len(), 1);
-        assert_eq!(p.windows[0].used, 20.0);
     }
     #[test]
     fn reads_claude() {
@@ -682,26 +625,11 @@ mod tests {
         let newest = newest_codex(&files, None, |file| Some(file.as_ref()?.as_bytes().to_vec())).unwrap();
         assert_eq!((newest.seen, newest.windows[0].resets_at), (75, 105));
     }
-    const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
-        {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
-        {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#;
-    #[test]
-    fn reads_t3_code() {
-        let p = t3(T3).unwrap();
-        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen, p.spare), ("cursor_work", "Work", "Cursor", DAY + 10, 2));
-        assert_eq!(p.windows[1], win(66.6, 2 * DAY + 3600, 44640 * 60));
-        assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 66.6, "one model being used up is not the whole plan");
-        assert_eq!(t3(r#"{"driver":"claudeAgent","instanceId":"claudeAgent","usageLimits":{"windows":[{"label":"Weekly","usedPercent":3}]}}"#).unwrap().id, "claude");
-        for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
-            assert_eq!(t3(bad), None, "{bad}");
-        }
-    }
     #[test]
     fn reads_what_people_write() {
         let p = own(r#"[{"name":"Budget","windows":[{"label":"Tokens","used":5,"of":20,"resets_at":"1970-01-02","minutes":60}]},{"name":"empty","windows":[]},7]"#, "f", 9);
         assert_eq!((p.len(), p[0].id.as_str(), p[0].windows[0].used, p[0].windows[0].resets_at, p[0].seen), (1, "f#Budget", 25.0, DAY, 9));
         assert_eq!(own(r#"{"accounts":[{"name":"A","windows":[{"used":300}]}]}"#, "f", 0)[0].windows[0].used, 100.0);
-        assert_eq!(own(T3, "f", 0)[0].id, "cursor_work");
         assert!(own("{", "f", 0).is_empty() && own("{}", "f", 0).is_empty());
     }
     #[test]

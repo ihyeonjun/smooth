@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
-use smooth_core::agents::{Maker, Phase};
+use smooth_core::agents::Phase;
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, StartButton, Status, Symbol};
@@ -242,8 +242,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
+                [a, ..] => (a.by.name().into(), Act::Agent(a.id.clone())),
+                [] => (tr("Home").to_string(), Act::Toggle(What::Home)),
             },
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
@@ -1315,8 +1315,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(11.0);
             f.add(26.0, |ui, r| match st.app_by(a.by) {
                 Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
+                None => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
             });
             f.gap(10.0);
             let n = list.len() as u64;
@@ -1587,8 +1586,9 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             let list = st.busy_agents();
             let waits = list.first().is_some_and(|a| a.phase.waits());
             f.gap(10.0);
-            f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
+            f.add(26.0, |ui, r| match list.first().map(|a| (a, st.app_by(a.by))) {
+                Some((_, Some(a))) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
+                Some((a, None)) => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(3.0);

@@ -331,7 +331,7 @@ pub enum Act {
     NoteChoice(u32, String, usize),
     /// Trigger an action button on a notification.
     NoteAction(u32, usize),
-    /// Show a thread of T3 Code.
+    /// Show an agent thread.
     Agent(String),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
@@ -494,7 +494,7 @@ pub enum To {
     Sender,
     /// The same, but it only flashed.
     Flash,
-    /// A thread of T3 Code.
+    /// An agent thread.
     Thread(String),
     /// A file that was downloaded.
     File(String),
@@ -716,7 +716,7 @@ pub struct State {
     /// Chosen index for `<input type="selection">` per `(note_id, input_id)`.
     pub reply_choices: HashMap<(u32, String), usize>,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
+    /// The agent threads, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
@@ -1429,10 +1429,6 @@ impl State {
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
         self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
-    }
-    /// T3 Code, if it is installed.
-    pub fn t3(&self) -> Option<&os::apps::App> {
-        self.app_by(Maker::T3)
     }
     /// The app agents of this kind belong to. One that is a command in a terminal has none.
     pub fn app_by(&self, by: Maker) -> Option<&os::apps::App> {

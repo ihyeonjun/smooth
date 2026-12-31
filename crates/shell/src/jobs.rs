@@ -600,10 +600,6 @@ fn age(p: &Path) -> Option<i64> {
 pub struct Found {
     /// A change to local sign-in state can mean a different account.
     pub codex_since: Option<i64>,
-    /// Accounts T3 Code knows; `None` when it is not on this PC.
-    pub t3: Option<usize>,
-    /// The same for Orca.
-    pub orca: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// The Antigravity CLI (`agy.exe`) is installed on this PC.
@@ -623,7 +619,6 @@ pub fn agents(link: &Link, by: Maker) {
     let link = link.clone();
     thread("agents", move || {
         let (all, files) = match by {
-            Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
         };
@@ -691,12 +686,6 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
             all.extend(asked.filter(|_| cfg.ask_codex));
         }
     }
-    let files = os::agents::limits(cfg.t3);
-    let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|t| usage::t3(t)).collect();
-    // It reads all accounts together, so one that stayed behind was removed there.
-    let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
-    t3.retain(|p| p.seen > newest - 86400);
-    let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
     let antigravity = antigravity_exe().is_some();
     if cfg.antigravity {
         all.extend(cli_known(&AGY));
@@ -707,8 +696,6 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     }
     let mut found = Found {
         codex_since,
-        t3: files.map(|_| t3.len()),
-        orca: orca.as_ref().map(Vec::len),
         claude,
         antigravity,
         grok,
@@ -717,8 +704,6 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         opencode: os::opencode::database().is_some(),
         asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
     };
-    all.extend(t3);
-    all.extend(orca.into_iter().flatten());
     for s in &cfg.sources {
         let own = match s.starts_with("https://") {
             true => usage::own(&fetched(s), s, os::util::now()),
@@ -772,22 +757,6 @@ fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> St
     text
 }
 type Dated = (std::time::SystemTime, PathBuf);
-fn orca_file() -> Option<Dated> {
-    let f = PathBuf::from(std::env::var_os("APPDATA")?).join(r"orca\orca-usage-readings.json");
-    Some((f.metadata().ok()?.modified().ok()?, f))
-}
-/// It keeps many readings, so they are only gone through again when there are new ones.
-fn orca(f: Dated) -> Vec<Plan> {
-    static KEPT: Mutex<Option<(Dated, Vec<Plan>)>> = Mutex::new(None);
-    let mut kept = KEPT.lock().unwrap();
-    match &*kept {
-        Some((of, plans)) if *of == f => plans.clone(),
-        _ => {
-            let plans = os::util::read(&f.1).map(|t| usage::orca(&t)).unwrap_or_default();
-            kept.insert((f, plans)).1.clone()
-        }
-    }
-}
 /// In the folder of the Claude app: there is one for each edition of it, including MSIX packages.
 fn claude_app_file() -> Option<Dated> {
     let dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
@@ -1044,16 +1013,6 @@ mod tests {
         assert_eq!(found, Some(expected));
 
         let _ = std::fs::remove_dir_all(&base);
-    }
-    #[test]
-    fn looks_at_orca_again_when_it_wrote_something() {
-        let f = std::env::temp_dir().join(format!("smooth-orca-{}.json", std::process::id()));
-        let used = |used: i64, secs: u64| {
-            std::fs::write(&f, format!(r#"{{"series":{{"local|codex|default|weekly":{{"points":[[100,{used},500]]}}}}}}"#)).unwrap();
-            orca((std::time::UNIX_EPOCH + Duration::from_secs(secs), f.clone()))[0].windows[0].used
-        };
-        assert_eq!((used(15, 1), used(20, 1), used(20, 2)), (15.0, 15.0, 20.0));
-        let _ = std::fs::remove_file(f);
     }
     #[test]
     fn a_slow_server_holds_up_nobody_else() {

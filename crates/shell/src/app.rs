@@ -3064,7 +3064,7 @@ impl App {
             return;
         }
         // Agents are told about by `agents`, which knows the thread. OpenCode has more to say than it writes down.
-        if [Maker::T3, Maker::Copilot].iter().any(|m| self.st.cfg.alerts.of(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
+        if self.st.cfg.alerts.of(Maker::Copilot) != Agents::Off && self.st.app_by(Maker::Copilot).is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
@@ -3336,11 +3336,10 @@ impl App {
             return;
         }
         let at = match by {
-            Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
             Maker::Copilot => os::copilot::stamp(&of.files),
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
         };
-        if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
+        if at != of.at || of.looked.is_none_or(|t| t.elapsed() > AGAIN) {
             (of.at, of.looked) = (at, Some(Instant::now()));
             jobs::agents(&self.link, by);
         }

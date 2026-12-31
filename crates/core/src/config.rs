@@ -1017,8 +1017,6 @@ pub struct Alerts {
     /// Also over a video or a game.
     pub over_full: bool,
     pub seconds: u32,
-    /// Those of T3 Code.
-    pub agents: Agents,
     /// The sessions of GitHub Copilot, and those of OpenCode.
     pub copilot: Agents,
     pub opencode: Agents,
@@ -1057,16 +1055,12 @@ pub struct Feeds {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ai {
-    /// Read what T3 Code knows.
-    pub t3: bool,
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
-    /// Read what Orca writes down.
-    pub orca: bool,
     /// Read what the Antigravity CLI reports.
     pub antigravity: bool,
     /// Read what the Grok CLI reports.
@@ -1275,7 +1269,6 @@ impl Default for SearchCfg {
 impl Alerts {
     pub fn of(&self, by: Maker) -> Agents {
         match by {
-            Maker::T3 => self.agents,
             Maker::Copilot => self.copilot,
             Maker::OpenCode => self.opencode,
         }
@@ -1297,7 +1290,6 @@ impl Default for Alerts {
             codes: true,
             over_full: false,
             seconds: 6,
-            agents: Agents::Off,
             copilot: Agents::Off,
             opencode: Agents::Off,
             shots: true,
@@ -1321,12 +1313,10 @@ impl Default for Feeds {
 impl Default for Ai {
     fn default() -> Self {
         Self {
-            t3: true,
             claude: true,
             codex: true,
             ask_claude: false,
             ask_codex: false,
-            orca: false,
             antigravity: true,
             grok: true,
             sources: vec![],
@@ -1879,7 +1869,7 @@ mod tests {
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
+        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && ai("[ai]\nask_codex = true\n").ask_codex);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {
