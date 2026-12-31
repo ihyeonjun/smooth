@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.5c
+
+Custom changes on top of **0.7.4c**:
+
+- **Smaller binary & trimmed dependencies**: kept English, Japanese, and Korean language packs, moved the developer `--render` scene tool behind an opt-in Cargo feature (`render`), removed unused `windows` features and `serde_json` from `smooth-platform`, and disabled `winresource`'s unused `toml` default feature (~504 KB / 12% smaller release binary).
+- **Lower runtime overhead**:
+  - **Antigravity & Grok**: reads Antigravity's live `statusLine` file (`~/.ai-quota-monitor/agy-status.json`) without spawning `agy.exe` (falling back to CLI only when missing or stale), skips CLI polling when hidden (`Audience::Nobody`), gates Grok polling on local session activity/resets, caches CLI path lookups, and runs subprocesses through the shared Job-Object runner (`ask::talk`).
+  - **Clipboard & views**: replaced full per-frame transform execution in `Transform::available()` with lightweight applicability checks, made QR code generation lazy (`st.peek`), split AI/Plugins bar vs. popup repaint topics, and scheduled plugin refreshes only when enabled plugins are due.
+  - **Platform hot paths**: cached `IVirtualDesktopManager` in `wins::set_aside()`, throttled `wins::scaled()` during window drags, skipped network traffic polling when the Network island is unused, removed `net.rs` timer threads in favor of an in-loop deadline queue, and removed per-frame heap allocations in 30 Hz audio FFT (`audio::bands()`).
+- **Bug fixes & cleanup**:
+  - Fixed screenshot preview (`What::Shot`) flickering/closing when hovering action buttons while floating panels are off.
+  - Fixed multi-selection notification action height calculation and handled `plugin.toml` entries with `enabled = false` clearly in Settings.
+  - Removed leftover T3 Code fields/JSON parsing in `agents.rs`, dead/unused helpers, and duplicated code across `core`, `platform`, and `shell`.
+
 ## 0.7.4c
 
 Custom changes on top of **0.7.3c**:
