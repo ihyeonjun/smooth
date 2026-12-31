@@ -189,18 +189,7 @@ pub fn draw(ui: &mut Ui) {
         let rows = rows(st, on);
         if on == Tab::Notes {
             if let Some(n) = st.reply_note.and_then(|id| st.note(id)).filter(|n| !n.actions.is_empty()) {
-                let mut h = 30.0;
-                if n.actions.text_input().is_some() {
-                    h += 36.0;
-                }
-                if n.actions.inputs.iter().any(|i| !i.choices.is_empty()) {
-                    h += 34.0;
-                }
-                let reply_btn = n.actions.text_input().and_then(|_| n.actions.reply_button());
-                if n.actions.buttons.iter().enumerate().any(|(i, _)| Some(i) != reply_btn) {
-                    h += 34.0;
-                }
-                let box_r = list.cut_bottom(h + 14.0);
+                let box_r = list.cut_bottom(38.0 + super::note::actions_height(n));
                 list.cut_bottom(6.0);
                 ui.card(box_r);
                 let mut inner = box_r.inset(10.0, 8.0);

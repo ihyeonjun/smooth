@@ -236,7 +236,6 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
 
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
-    let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
@@ -251,16 +250,9 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Memory => w("Memory"),
-        Island::Cpu => w("Processor"),
-        Island::Gpu => w("Graphics card"),
-        Island::Disk => w("Disks"),
-        Island::Network => w("Network"),
-        Island::Ai => w("AI limits"),
-        Island::Github => w("GitHub"),
-        Island::Plugins => w("Plugins"),
-        Island::ScreenTime => w("Screen time"),
-        Island::Wallpaper => w("Wallpaper"),
+        Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network | Island::Ai | Island::Github | Island::Plugins | Island::ScreenTime | Island::Wallpaper => {
+            Some((super::settings::island_name(i).into(), Act::Toggle(What::Widget(i))))
+        }
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }

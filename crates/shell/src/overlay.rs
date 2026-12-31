@@ -280,6 +280,18 @@ pub struct Overlay {
     out: bool,
 }
 
+macro_rules! cx {
+    ($self:expr, $st:expr, $motion:expr) => {
+        Cx { gfx: &$self.gfx, st: $st, motion: $motion, ctx: $self.ctx, scale: $self.scale, lens: &$self.lens }
+    };
+}
+
+macro_rules! surfaces_mut {
+    ($self:expr) => {
+        $self.bar.iter_mut().map(|b| &mut b.1).chain([&mut $self.pop, &mut $self.sheet, &mut $self.menu, &mut $self.note, &mut $self.tip, &mut $self.cargo].into_iter().flatten())
+    };
+}
+
 impl Overlay {
     /// `covered`: something is full screen there, so it starts out of sight. `game`: as after `vanish`.
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool) -> Result<Overlay> {
@@ -434,8 +446,8 @@ impl Overlay {
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge.inward(-1.0))?;
         self.feel(st)?;
         let mut done = Ok(());
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        let cx = cx!(self, st, motion);
+        for s in surfaces_mut!(self) {
             // As in `refresh`, one that fails does not keep the others from it.
             done = done.and(s.redo(&cx, &self.style));
         }
@@ -624,7 +636,7 @@ impl Overlay {
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
         let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar));
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = cx!(self, st, motion);
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
@@ -722,7 +734,7 @@ impl Overlay {
         if first {
             self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
         }
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = cx!(self, st, motion);
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating =
@@ -849,7 +861,7 @@ impl Overlay {
         let (r, by) = layout::aside(self.ctx, (s.rect.w, s.rect.h), by);
         if r != s.rect {
             let what = s.what.clone();
-            let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+            let cx = cx!(self, st, motion);
             let _ = s.update(&cx, &what, r, 0, None);
             self.mask(st);
         }
@@ -877,7 +889,7 @@ impl Overlay {
         if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
             return Ok(());
         }
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = cx!(self, st, motion);
         let size = (self.m.w as f32, self.m.h as f32);
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.carried(c)?)));
         match (self.cargo.as_mut(), &card) {
@@ -954,9 +966,17 @@ impl Overlay {
             self.thumbs_at = Some(Instant::now());
         }
     }
+    /// Every floating surface currently on this screen.
+    fn floating(&self) -> impl Iterator<Item = &Surface> {
+        [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()
+    }
+    /// Every surface on this screen: bar islands and floating surfaces.
+    fn surfaces(&self) -> impl Iterator<Item = &Surface> {
+        self.bar.iter().map(|b| &b.1).chain(self.floating())
+    }
     /// After the screen was off: nothing may be left halfway.
     pub fn settle(&self) {
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
+        for s in self.surfaces() {
             let _ = s.glass.settle();
         }
     }
@@ -1095,7 +1115,7 @@ impl Overlay {
     }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = cx!(self, st, motion);
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
             Slot::Note => self.note.as_mut(),
@@ -1208,7 +1228,7 @@ impl Overlay {
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let cx = cx!(self, st, motion);
         let x = from.unwrap_or(self.edge.turn((self.ctx.w, self.ctx.h)).0 / 2.0);
         // The pill alone comes out from below itself.
         let far = |s: Seat| if self.alone { 0.0 } else { (s.at - x).max(x - s.end()).max(0.0) };
@@ -1411,7 +1431,7 @@ impl Overlay {
     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
     /// takes the topmost one under the pointer, and would find nothing but ours. Returns when to look again.
     fn fit(&mut self, now: Instant) -> Option<Instant> {
-        let open = [&self.pop, &self.sheet, &self.menu, &self.note, &self.tip, &self.cargo].into_iter().any(|s| s.is_some())
+        let open = self.floating().next().is_some()
             || self.bar.iter().any(|b| !matches!(b.1.what, What::Island(_)))
             || !self.leaving.is_empty()
             || !self.fading_drags.is_empty()
@@ -1444,7 +1464,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.note, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in surfaces_mut!(self) {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));

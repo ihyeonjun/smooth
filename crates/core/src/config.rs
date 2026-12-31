@@ -766,10 +766,18 @@ impl Bar {
             *keys = keys.iter().map(|k| lasting(k)).filter(|k| seen.insert(k.clone())).collect();
         }
         self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
-        self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
-        self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
+        self.distance = sane(self.distance, 0.0, Bar::DISTANCE_MAX, 8.0).round();
+        self.growth = sane(self.growth, Bar::GROWTH_MIN, Bar::GROWTH_MAX, 1.4);
         self.recent = self.recent.min(Bar::RECENT_MAX);
-        self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.icon_size = sane(self.icon_size, Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX, 26.0).round();
+    }
+}
+
+fn sane(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        default
     }
 }
 
@@ -1414,17 +1422,16 @@ impl Config {
         if !Calendar::MAIN.contains(&self.general.calendar) {
             self.general.calendar = Calendar::Gregorian;
         }
-        let size = &mut self.general.size;
-        *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
+        self.general.size = sane(self.general.size, General::SIZE_MIN, General::SIZE_MAX, 100.0).round();
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = sane(self.look.tint, 0.3, 0.95, 0.62);
         for part in [&mut self.look.shadows, &mut self.look.corners] {
-            *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
+            *part = sane(*part, 0.0, 100.0, 100.0).round();
         }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();

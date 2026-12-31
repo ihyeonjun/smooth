@@ -122,6 +122,7 @@ impl TextBox {
             self.insert(s);
         }
     }
+    #[cfg(test)]
     pub fn end_preedit(&mut self) {
         self.preedit = None;
     }

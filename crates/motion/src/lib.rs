@@ -55,6 +55,7 @@ impl Spring {
         -eps.ln() / decay
     }
 
+    #[cfg(test)]
     pub fn overshoot(&self) -> f32 {
         if self.zeta >= 1.0 {
             0.0

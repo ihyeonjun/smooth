@@ -28,8 +28,7 @@ pub fn explorer_bars() -> Vec<HWND> {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
             let mut after = None;
             while let Ok(h) = FindWindowExW(None, after, class, None) {
-                let mut pid = 0;
-                GetWindowThreadProcessId(h, Some(&mut pid));
+                let pid = crate::wins::pid(h);
                 if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
                     out.push(h);
                 }
@@ -70,23 +69,18 @@ pub fn open_start() {
         return;
     }
     if let Some(b) = explorer_bars().first() {
-        let mut explorer = 0;
-        unsafe { GetWindowThreadProcessId(*b, Some(&mut explorer)) };
-        let _ = unsafe { AllowSetForegroundWindow(explorer) };
+        let _ = unsafe { AllowSetForegroundWindow(crate::wins::pid(*b)) };
         close_start();
     }
 }
 /// Open the window that runs a command, and bring it to the front. Waits for it, so not for the interface.
 pub fn run_dialog() -> bool {
     let Some(bar) = explorer_bars().first().copied() else { return false };
-    let mut explorer = 0;
-    unsafe { GetWindowThreadProcessId(bar, Some(&mut explorer)) };
+    let explorer = crate::wins::pid(bar);
     let dialogs = || {
         let (mut out, mut after) = (vec![], None);
         while let Ok(h) = unsafe { FindWindowExW(None, after, w!("#32770"), None) } {
-            let mut pid = 0;
-            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-            if pid == explorer && unsafe { IsWindowVisible(h) }.as_bool() {
+            if crate::wins::pid(h) == explorer && unsafe { IsWindowVisible(h) }.as_bool() {
                 out.push(h);
             }
             after = Some(h);
@@ -328,12 +322,14 @@ pub fn settle() {
         let _ = GetCursorPos(&mut p);
         explorer_bars().into_iter().any(|h| {
             let mut r = RECT::default();
-            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let ok = IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool();
+            if !IsWindowVisible(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
+                return false;
+            }
+            let Some(m) = crate::wins::monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)) else { return false };
             let s = m.rcMonitor;
             let inside = (r.right.min(s.right) - r.left.max(s.left)).max(0) * (r.bottom.min(s.bottom) - r.top.max(s.top)).max(0);
             // In use, or meant to be there: not stuck.
-            ok && inside * 2 > (r.right - r.left) * (r.bottom - r.top) && !PtInRect(&r, p).as_bool()
+            inside * 2 > (r.right - r.left) * (r.bottom - r.top) && !PtInRect(&r, p).as_bool()
         })
     };
     let state = state();
@@ -368,11 +364,8 @@ pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, edg
 
 /// Current work area of `monitor` as `(left, top, right, bottom)`.
 pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut info).as_bool() }.then(|| {
-        let r = info.rcWork;
-        (r.left, r.top, r.right, r.bottom)
-    })
+    let r = crate::wins::monitor_info(HMONITOR(monitor as _))?.rcWork;
+    Some((r.left, r.top, r.right, r.bottom))
 }
 
 /// The room for windows on every screen.

@@ -302,10 +302,38 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     })
 }
 
+const NAMED_WINDOWS: [(&str, i64); 4] = [("5h", 5 * 3600), ("daily", DAY), ("weekly", 7 * DAY), ("monthly", 30 * DAY)];
+
+/// Parse a JSON document, or the last JSON object line when a CLI prints logs before its output.
+fn parse_json_or_last_line(json: &str) -> Option<Value> {
+    let trimmed = json.trim();
+    serde_json::from_str(trimmed).ok().or_else(|| trimmed.lines().rev().find(|l| l.trim_start().starts_with('{')).and_then(|l| serde_json::from_str(l).ok()))
+}
+
+fn window_length(name: &str) -> i64 {
+    NAMED_WINDOWS.iter().find_map(|&(k, len)| (name == k).then_some(len)).unwrap_or(0)
+}
+
+fn antigravity_bucket(b: &Value, length: i64, fallback_seen: Option<i64>) -> Option<Window> {
+    let rem = num(b, &["remaining_fraction"])?;
+    let used = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32;
+    if !used.is_finite() {
+        return None;
+    }
+    let resets_at = b.get("reset_time").and_then(moment).or_else(|| fallback_seen.and_then(|seen| num(b, &["reset_in_seconds"]).map(|s| seen + secs(s)))).unwrap_or(0);
+    Some(Window { label: String::new(), used, resets_at, length, worth: None })
+}
+
+pub(super) fn antigravity_buckets(group: &Value) -> Option<Vec<Window>> {
+    let mut windows: Vec<Window> =
+        group.get("buckets")?.as_array()?.iter().filter_map(|b| antigravity_bucket(b, window_length(b.get("window").and_then(Value::as_str).unwrap_or_default()), None)).collect();
+    windows.sort_by_key(|w| if w.length == 0 { i64::MAX } else { w.length });
+    (!windows.is_empty()).then_some(windows)
+}
+
 /// What `agy usage --json` reports for the signed-in Antigravity account (Gemini limits only, Session/Week labels).
 pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
-    let trimmed = json.trim();
-    let v: Value = serde_json::from_str(trimmed).or_else(|_| trimmed.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or(()).and_then(|l| serde_json::from_str(l).map_err(|_| ()))).ok()?;
+    let v = parse_json_or_last_line(json)?;
     if v.get("status").and_then(Value::as_str).is_some_and(|s| !s.eq_ignore_ascii_case("SUCCESS")) {
         return None;
     }
@@ -314,29 +342,8 @@ pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
         g.get("name").and_then(Value::as_str).is_some_and(|n| n.to_ascii_lowercase().contains("gemini"))
             || g.get("buckets").and_then(Value::as_array).is_some_and(|bs| bs.iter().any(|b| b.get("id").and_then(Value::as_str).is_some_and(|id| id.to_ascii_lowercase().starts_with("gemini"))))
     })?;
-    let mut windows: Vec<Window> = gemini
-        .get("buckets")?
-        .as_array()?
-        .iter()
-        .filter_map(|b| {
-            let rem = num(b, &["remaining_fraction"])?;
-            let used = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32;
-            if !used.is_finite() {
-                return None;
-            }
-            let length = match b.get("window").and_then(Value::as_str).unwrap_or_default() {
-                "5h" => 5 * 3600,
-                "weekly" => 7 * DAY,
-                "daily" => DAY,
-                "monthly" => 30 * DAY,
-                _ => 0,
-            };
-            let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
-            Some(Window { label: String::new(), used, resets_at, length, worth: None })
-        })
-        .collect();
-    windows.sort_by_key(|w| if w.length == 0 { i64::MAX } else { w.length });
-    (!windows.is_empty()).then(|| Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
+    let windows = antigravity_buckets(gemini)?;
+    Some(Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, ..Default::default() })
 }
 
 /// What the Antigravity CLI `statusLine` writes to `~/.ai-quota-monitor/agy-status.json`.
@@ -348,25 +355,9 @@ pub fn antigravity_status(json: &str, fallback_seen: i64) -> Option<Plan> {
         .iter()
         .filter(|(k, _)| k.to_ascii_lowercase().starts_with("gemini"))
         .filter_map(|(k, b)| {
-            let rem = num(b, &["remaining_fraction"])?;
-            let used = ((1.0 - rem.clamp(0.0, 1.0)) * 100.0) as f32;
-            if !used.is_finite() {
-                return None;
-            }
             let lower = k.to_ascii_lowercase();
-            let length = if lower.ends_with("5h") {
-                5 * 3600
-            } else if lower.ends_with("weekly") {
-                7 * DAY
-            } else if lower.ends_with("daily") {
-                DAY
-            } else if lower.ends_with("monthly") {
-                30 * DAY
-            } else {
-                0
-            };
-            let resets_at = b.get("reset_time").and_then(moment).or_else(|| num(b, &["reset_in_seconds"]).map(|s| seen + secs(s))).unwrap_or(0);
-            Some(Window { label: String::new(), used, resets_at, length, worth: None })
+            let length = NAMED_WINDOWS.iter().find_map(|&(suffix, len)| lower.ends_with(suffix).then_some(len)).unwrap_or(0);
+            antigravity_bucket(b, length, Some(seen))
         })
         .collect();
     windows.sort_by_key(|w| if w.length == 0 { i64::MAX } else { w.length });
@@ -375,8 +366,7 @@ pub fn antigravity_status(json: &str, fallback_seen: i64) -> Option<Plan> {
 
 /// What `grok usage --json` reports for the signed-in Grok Build account.
 pub fn grok(json: &str, seen: i64) -> Option<Plan> {
-    let trimmed = json.trim();
-    let v: Value = serde_json::from_str(trimmed).or_else(|_| trimmed.lines().rev().find(|l| l.trim_start().starts_with('{')).ok_or(()).and_then(|l| serde_json::from_str(l).map_err(|_| ()))).ok()?;
+    let v = parse_json_or_last_line(json)?;
     grok_value(&v, "grok", seen)
 }
 
@@ -387,13 +377,7 @@ pub(super) fn grok_value(v: &Value, id: &str, seen: i64) -> Option<Plan> {
     let mut windows = vec![];
     let resets_at = v.get("resetsAt").and_then(moment).unwrap_or(0);
     if let Some(used) = num(v, &["usedPercent"]).map(|u| u.clamp(0.0, 100.0) as f32).filter(|u| u.is_finite()) {
-        let length = match v.get("period").and_then(Value::as_str).unwrap_or_default() {
-            "weekly" => 7 * DAY,
-            "monthly" => 30 * DAY,
-            "daily" => DAY,
-            "5h" => 5 * 3600,
-            _ => 0,
-        };
+        let length = window_length(v.get("period").and_then(Value::as_str).unwrap_or_default());
         windows.push(Window { label: String::new(), used, resets_at, length, worth: None });
     }
     if let Some(payg) = v.get("payAsYouGo").filter(|p| p.get("mode").and_then(Value::as_str).is_some_and(|m| m.eq_ignore_ascii_case("limited"))) {

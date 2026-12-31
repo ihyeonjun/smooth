@@ -488,8 +488,7 @@ unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
     let (Some(eh), Some(sh)) = (explorer(), sh_shared()) else {
         return raw();
     };
-    let mut explorer_pid = 0u32;
-    unsafe { GetWindowThreadProcessId(eh, Some(&mut explorer_pid)) };
+    let explorer_pid = crate::wins::pid(eh);
     if explorer_pid == 0 {
         return raw();
     }

@@ -1177,6 +1177,13 @@ impl App {
             self.later(Tick::Rested, 100);
         }
     }
+    /// Accumulate fine wheel movement and return whole steps of size `notch`.
+    fn wheel_steps(&mut self, delta: i32, notch: i32) -> i32 {
+        self.turned += delta;
+        let steps = self.turned / notch;
+        self.turned -= steps * notch;
+        steps
+    }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -1188,10 +1195,8 @@ impl App {
         let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
         if let Some(Act::Slide(s)) = over {
             if let Some(v) = self.stands(&s) {
-                self.turned += turn.delta;
-                let steps = self.turned / 60;
+                let steps = self.wheel_steps(turn.delta, 60);
                 if steps != 0 {
-                    self.turned -= steps * 60;
                     self.slide_to(&s, (v + steps as f32 / 100.0).clamp(0.0, 1.0));
                 }
                 return;
@@ -1216,28 +1221,20 @@ impl App {
         }
         if matches!(island, Some(Island::Pill | Island::Status)) {
             // Fine wheels send many small steps.
-            self.turned += turn.delta;
-            if keyboard {
-                let steps = self.turned / 120;
-                if steps != 0 {
-                    self.turned -= steps * 120;
-                    self.next_layout(-steps);
-                }
-                return;
-            }
-            let steps = self.turned / 60;
+            let steps = self.wheel_steps(turn.delta, if keyboard { 120 } else { 60 });
             if steps != 0 {
-                self.turned -= steps * 60;
-                self.volume(steps);
+                if keyboard {
+                    self.next_layout(-steps);
+                } else {
+                    self.volume(steps);
+                }
             }
             return;
         }
         let leaves = self.screens[n].surface(slot).filter(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y)));
         if let Some(whole) = leaves.map(|s| s.what == What::Calendar || self.st.month) {
-            self.turned += turn.delta;
-            let steps = self.turned / 120;
+            let steps = self.wheel_steps(turn.delta, 120);
             if steps != 0 {
-                self.turned -= steps * 120;
                 self.st.day = self.st.leaf(-steps as i64, whole);
                 self.dirty |= topic::VIEW;
             }
@@ -1259,9 +1256,7 @@ impl App {
     /// The wheel over an app of the bar.
     fn wheel_over(&mut self, id: String, monitor: isize, delta: i32) {
         let notch = if self.st.cfg.bar.wheel == Wheel::Windows { 120 } else { 60 };
-        self.turned += delta;
-        let steps = self.turned / notch;
-        self.turned -= steps * notch;
+        let steps = self.wheel_steps(delta, notch);
         let all = self.windows_of(&id, monitor);
         if steps == 0 || all.is_empty() {
             return;
@@ -2141,11 +2136,7 @@ impl App {
         self.soft = false;
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
-            let front = wins::foreground();
-            if !self.screens.iter().any(|s| s.input == front) {
-                self.before = front;
-            }
-            win::focus(h);
+            self.focus_input(h);
         }
     }
 

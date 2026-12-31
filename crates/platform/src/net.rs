@@ -387,13 +387,21 @@ impl Scan {
             (WlanScan(w.handle, &w.interface, None, None, None) == 0).then_some(scan)
         }
     }
-    fn next(rx: &Receiver<Cmd>, until: Option<Instant>) -> Option<Cmd> {
-        let Some(until) = until else { return rx.recv().ok() };
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(c) => Some(c),
-            Err(RecvTimeoutError::Timeout) => Some(Cmd::Scanned(until)),
-            Err(RecvTimeoutError::Disconnected) => None,
-        }
+}
+
+fn next_cmd(rx: &Receiver<Cmd>, scan: Option<Instant>, delayed: &mut Vec<(Instant, Cmd)>) -> Option<Cmd> {
+    let earliest = delayed.iter().enumerate().min_by_key(|(_, (at, _))| *at).map(|(i, (at, _))| (i, *at));
+    let (deadline, idx) = match (scan, earliest) {
+        (None, None) => return rx.recv().ok(),
+        (Some(s), None) => (s, None),
+        (None, Some((i, d))) => (d, Some(i)),
+        (Some(s), Some((_, d))) if s <= d => (s, None),
+        (Some(_), Some((i, d))) => (d, Some(i)),
+    };
+    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(c) => Some(c),
+        Err(RecvTimeoutError::Disconnected) => None,
+        Err(RecvTimeoutError::Timeout) => Some(idx.map_or(Cmd::Scanned(deadline), |i| delayed.remove(i).1)),
     }
 }
 
@@ -549,6 +557,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut net = Net::default();
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
+        let mut delayed: Vec<(Instant, Cmd)> = vec![];
         let mut last = None;
         let mut attempts = Attempts::default();
         let mut cmd = Cmd::Refresh;
@@ -603,12 +612,12 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     // The driver may keep us waiting for its answer.
                     post(net.clone());
                     let taken = headset::ask(device, connect);
-                    later(&own, 600, Cmd::Asked(device, connect, if taken { 14 } else { 0 }));
+                    later(&mut delayed, 600, Cmd::Asked(device, connect, if taken { 14 } else { 0 }));
                 }
                 Cmd::Asked(device, connect, left) => {
                     let done = headset::ends().iter().any(|e| e.of == device && e.open) == connect;
                     if !done && left > 0 {
-                        later(&own, 800, Cmd::Asked(device, connect, left - 1));
+                        later(&mut delayed, 800, Cmd::Asked(device, connect, left - 1));
                     } else {
                         if !done {
                             net.in_vain(device, connect);
@@ -628,10 +637,10 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     net.join(&ssid);
                     let n = attempts.begin(&ssid);
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref(), &seen)) {
-                        Some(forget_on_fail) => later(&own, 1500, Cmd::Check(ssid, 10, forget_on_fail, n)),
+                        Some(forget_on_fail) => later(&mut delayed, 1500, Cmd::Check(ssid, 10, forget_on_fail, n)),
                         None => net.joined(&ssid, false),
                     }
-                    later(&own, 2500, Cmd::Scan);
+                    later(&mut delayed, 2500, Cmd::Scan);
                 }
                 // Joining it once more has a password and looks of its own.
                 Cmd::Check(ssid, _, _, n) if attempts.repeated(&ssid, n) => {}
@@ -639,7 +648,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     if let Some(w) = Wlan::open() {
                         let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
                         if !on && left > 0 {
-                            later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail, n));
+                            later(&mut delayed, 1500, Cmd::Check(ssid, left - 1, forget_on_fail, n));
                         } else {
                             // A wrong password must not stay, or nobody would be asked for the right one.
                             if !on && forget_on_fail {
@@ -657,7 +666,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     if let Some(w) = Wlan::open() {
                         unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                     }
-                    later(&own, 1000, Cmd::Scan);
+                    later(&mut delayed, 1000, Cmd::Scan);
                 }
                 Cmd::Forget(ssid) => {
                     if let Some(w) = Wlan::open() {
@@ -673,7 +682,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         }
                         w.read(&mut net, &mut seen);
                     }
-                    later(&own, 1000, Cmd::Scan);
+                    later(&mut delayed, 1000, Cmd::Scan);
                 }
                 _ => {}
             }
@@ -708,18 +717,14 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 last = Some(net.clone());
                 post(net.clone());
             }
-            let Some(c) = Scan::next(&rx, pending.as_ref().map(|s| s.notice.until)) else { break };
+            let Some(c) = next_cmd(&rx, pending.as_ref().map(|s| s.notice.until), &mut delayed) else { break };
             cmd = c;
         }
     });
     tx
 }
-fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
-    let tx = tx.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(ms));
-        let _ = tx.send(c);
-    });
+fn later(delayed: &mut Vec<(Instant, Cmd)>, ms: u64, c: Cmd) {
+    delayed.push((Instant::now() + Duration::from_millis(ms), c));
 }
 
 #[cfg(test)]
@@ -756,10 +761,26 @@ mod tests {
     #[test]
     fn a_missing_notification_leaves_other_requests_free_and_still_updates_the_list() {
         let (tx, rx) = channel();
+        let mut delayed = vec![];
         tx.send(Cmd::Disconnect).unwrap();
-        assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
+        assert!(matches!(next_cmd(&rx, Some(Instant::now() + Duration::from_secs(4)), &mut delayed), Some(Cmd::Disconnect)));
         let until = Instant::now();
-        assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
+        assert!(matches!(next_cmd(&rx, Some(until), &mut delayed), Some(Cmd::Scanned(t)) if t == until));
+    }
+
+    #[test]
+    fn delayed_commands_fire_in_order_and_exit_on_disconnect() {
+        let (tx, rx) = channel();
+        let now = Instant::now();
+        let mut delayed = vec![(now + Duration::from_millis(30), Cmd::Devices), (now, Cmd::Scan)];
+        assert!(matches!(next_cmd(&rx, Some(now + Duration::from_secs(4)), &mut delayed), Some(Cmd::Scan)));
+        tx.send(Cmd::Refresh).unwrap();
+        assert!(matches!(next_cmd(&rx, None, &mut delayed), Some(Cmd::Refresh)));
+        assert!(matches!(next_cmd(&rx, None, &mut delayed), Some(Cmd::Devices)));
+        assert!(delayed.is_empty());
+        delayed.push((Instant::now() + Duration::from_secs(10), Cmd::Scan));
+        drop(tx);
+        assert!(next_cmd(&rx, Some(Instant::now() + Duration::from_secs(10)), &mut delayed).is_none());
     }
     #[test]
     fn names_are_also_given_as_bytes() {

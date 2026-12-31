@@ -1520,6 +1520,10 @@ impl State {
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
+    /// Chosen option index for a notification's selection input, defaulting to its initial value.
+    pub fn reply_choice(&self, note_id: u32, inp: &smooth_core::toast::Input) -> usize {
+        self.reply_choices.get(&(note_id, inp.id.clone())).copied().or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial)).unwrap_or(0)
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }

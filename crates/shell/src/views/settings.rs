@@ -222,6 +222,10 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// Width of the widest choice label for a dropdown menu.
+    fn widest<S: AsRef<str>>(&self, names: impl IntoIterator<Item = S>) -> f32 {
+        names.into_iter().map(|n| self.ui.p.measure(n.as_ref(), 13.0, 600)).fold(0.0, f32::max)
+    }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
         let w = (widest + 68.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
@@ -529,7 +533,7 @@ fn general(l: &mut List) {
     l.section(tr("Basics"));
     let all = smooth_core::i18n::locales();
     let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
-    let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(all.iter().map(|l| l.name()).chain([tr("Auto")]));
     l.select(tr("Language"), "", label, widest, Menu::Language);
     l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
     let size = st.size.unwrap_or(cfg.general.size);
@@ -537,7 +541,7 @@ fn general(l: &mut List) {
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
     l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
-    let widest = Calendar::ALL.iter().map(|of| l.ui.p.measure(calendar_name(*of), 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(Calendar::ALL.iter().map(|of| calendar_name(*of)));
     l.select(tr("Calendar"), "", calendar_name(cfg.general.calendar), widest, Menu::Calendar);
     // The one in use already is no second one.
     let second = Some(cfg.general.second_calendar).filter(|of| *of != cfg.general.calendar).unwrap_or(Calendar::Off);
@@ -627,7 +631,7 @@ fn only(l: &mut List) -> Option<String> {
     if st.choice().is_empty() {
         return None;
     }
-    let widest = st.choice().iter().map(|d| d.name.as_str()).chain([tr("All screens")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(st.choice().iter().map(|d| d.name.as_str()).chain([tr("All screens")]));
     l.select(tr("Settings for"), "", st.only().map_or(tr("All screens"), |d| &d.name), widest, Menu::Screens);
     st.only().filter(|_| l.find.is_none()).map(|d| d.key.clone())
 }
@@ -764,11 +768,10 @@ fn islands(l: &mut List) {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {
-                let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
-                let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+                let widest = l.widest(std::iter::once(tr("All together").to_string()).chain(st.stats.disks.iter().map(|d| d.name())));
                 let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {
                     [d] => d.name(),
-                    _ => all[0].clone(),
+                    _ => tr("All together").to_string(),
                 };
                 l.select(tr("Drive"), "", &name, widest, Menu::Drive);
             }
@@ -834,7 +837,7 @@ fn islands(l: &mut List) {
     if clock {
         l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
     }
-    let widest = DateShows::ALL.iter().map(|d| l.ui.p.measure(&date_name(st, *d), 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(DateShows::ALL.iter().map(|d| date_name(st, *d)));
     l.select(tr("Date"), "", &date_name(st, cfg.status.date), widest, Menu::Date);
     if clock && cfg.status.date != DateShows::Off {
         l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
@@ -879,7 +882,7 @@ fn pill(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Pill"));
     let rests = at_rest();
-    let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(rests.iter().map(|r| r.1));
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
     let about = if cfg.pill.at_rest == AtRest::Nothing { tr("It comes back for music, timers and notifications") } else { tr("What it shows while nothing is going on") };
     l.select(tr("The pill at rest"), about, label, widest, Menu::AtRest);
@@ -899,8 +902,6 @@ fn pill(l: &mut List) {
             l.switch(&title, "", on, Act::Set(Rc::new(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) })));
         }
         l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
-    }
-    if cfg.pill.music {
         l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
@@ -1040,7 +1041,7 @@ fn search(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Search"));
     let name = Engine::KNOWN.iter().find(|k| k.0 == cfg.search.engine).map_or(tr("Another one"), |k| k.1);
-    let widest = Engine::KNOWN.iter().map(|k| k.1).chain([tr("Another one")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(Engine::KNOWN.iter().map(|k| k.1).chain([tr("Another one")]));
     l.select(tr("Search the web with"), "", name, widest, Menu::Engine);
     if cfg.search.engine == Engine::Own {
         let fits = cfg.search.own.is_empty() || site(&cfg.search.own).is_some();
@@ -1265,7 +1266,7 @@ fn ai(l: &mut List) {
     }
     l.section(tr("On the bar"));
     let all = details();
-    let widest = all.iter().map(|d| l.ui.p.measure(d.1, 13.0, 600)).fold(0.0, f32::max);
+    let widest = l.widest(all.iter().map(|d| d.1));
     let label = all.iter().find(|d| d.0 == cfg.ai.detail).map_or("", |d| d.1);
     l.select(tr("How much to show"), tr("A click always shows everything"), label, widest, Menu::Limits);
     l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
@@ -1324,7 +1325,12 @@ fn feeds(l: &mut List) {
     l.button(tr("Example plugin"), tr("Creates a sample Bitcoin price widget and puts Plugins on the bar"), tr("Create"), Act::PluginsExample);
     l.button(tr("Reload plugins"), "", tr("Refresh"), Act::PluginsReload);
     for p in &st.plugins {
-        let on = p.enabled && !cfg.feeds.disabled_plugins.contains(&p.id);
+        if !p.enabled {
+            let sub = if p.description.is_empty() { tr("Disabled in plugin.toml").to_string() } else { format!("{} · {}", p.description, tr("Disabled in plugin.toml")) };
+            let _ = l.row(&p.name, &sub, 0.0);
+            continue;
+        }
+        let on = !cfg.feeds.disabled_plugins.contains(&p.id);
         let sub = match &p.error {
             Some(e) => e.as_str(),
             None if !p.description.is_empty() => p.description.as_str(),

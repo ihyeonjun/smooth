@@ -2782,21 +2782,25 @@ impl App {
         let switcher = what == What::Switcher;
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                let front = wins::foreground();
-                if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
-                        self.before = front;
-                    }
-                    win::focus(h);
-                } else if self.before == 0 {
-                    // The click that opened it brought us forward already.
-                    self.before = self.st.active;
-                }
+                self.focus_input(h);
                 if switcher && wins::foreground() == h {
                     win::release_cursor();
                     self.switch_cursor = Some(self.pointer());
                 }
             }
+        }
+    }
+    /// Take keyboard focus on input window `h`, remembering whoever had it before.
+    pub fn focus_input(&mut self, h: isize) {
+        let front = wins::foreground();
+        if front != h {
+            if !self.screens.iter().any(|s| s.input == front) {
+                self.before = front;
+            }
+            win::focus(h);
+        } else if self.before == 0 {
+            // The click that opened it brought us forward already.
+            self.before = self.st.active;
         }
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
@@ -2993,8 +2997,6 @@ impl App {
             if self.st.cfg.bar.jumps && !has_recent(&self.st.jumps) && self.st.app(id).is_some() && smooth_platform::apps::opens_files(id) {
                 jobs::documents(&self.link, id.clone());
             }
-        }
-        if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
         }
         if what == What::Menu(Menu::Fonts) {
@@ -3012,16 +3014,7 @@ impl App {
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                let front = wins::foreground();
-                if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
-                        self.before = front;
-                    }
-                    win::focus(h);
-                } else if self.before == 0 {
-                    // The click that opened it brought us forward already.
-                    self.before = self.st.active;
-                }
+                self.focus_input(h);
             }
         }
     }

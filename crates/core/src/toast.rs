@@ -10,6 +10,12 @@ pub fn source(xml: &str, values: &[(String, String)]) -> Option<String> {
     let (t, _) = texts(xml, values).into_iter().find(|(_, source)| *source)?;
     Some(t.strip_prefix("www.").unwrap_or(&t).to_string())
 }
+/// If `s` (just after `<`) begins a comment, processing instruction, or CDATA section,
+/// returns `Some(tail)` where `tail` is `Some(after_end)` when closed or `None` when unterminated.
+fn skip_markup(s: &str) -> Option<Option<&str>> {
+    let (body, end) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")].into_iter().find_map(|(start, end)| Some((s.strip_prefix(start)?, end)))?;
+    Some(body.split_once(end).map(|(_, tail)| tail))
+}
 /// Each piece of text, and whether it is the source.
 fn texts(xml: &str, values: &[(String, String)]) -> Vec<(String, bool)> {
     let mut out = vec![];
@@ -19,8 +25,8 @@ fn texts(xml: &str, values: &[(String, String)]) -> Vec<(String, bool)> {
         rest = &rest[i + 1..];
         // Comments, processing instructions and CDATA outside a text element
         // are not elements, even if they contain something that looks like one.
-        if let Some((body, end)) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")].iter().find_map(|(start, end)| Some((rest.strip_prefix(start)?, end))) {
-            let Some((_, tail)) = body.split_once(end) else { break };
+        if let Some(after) = skip_markup(rest) {
+            let Some(tail) = after else { break };
             rest = tail;
             continue;
         }
@@ -184,8 +190,8 @@ pub fn actions(xml: &str, values: &[(String, String)]) -> Actions {
     let mut scan = body;
     while let Some(i) = scan.find('<') {
         scan = &scan[i + 1..];
-        if let Some((b, end)) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")].iter().find_map(|(s, e)| Some((scan.strip_prefix(s)?, e))) {
-            let Some((_, tail)) = b.split_once(end) else { break };
+        if let Some(after) = skip_markup(scan) {
+            let Some(tail) = after else { break };
             scan = tail;
             continue;
         }

@@ -63,20 +63,19 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
 }
 
 /// Extra height needed for interactive toast inputs and buttons on the notification card.
-fn controls_height(n: &smooth_platform::notify::Note) -> f32 {
+pub fn actions_height(n: &smooth_platform::notify::Note) -> f32 {
     if n.actions.is_empty() {
         return 0.0;
     }
     let has_text = n.actions.text_input().is_some();
-    let has_sel = n.actions.inputs.iter().any(|i| !i.choices.is_empty());
-    let has_btns = n.actions.buttons.iter().any(|b| b.input.is_none()) || (!has_text && !n.actions.buttons.is_empty());
+    let sel_count = n.actions.inputs.iter().filter(|i| !i.choices.is_empty()).count();
+    let reply_btn = n.actions.reply_button();
+    let has_btns = n.actions.buttons.iter().enumerate().any(|(i, _)| Some(i) != reply_btn);
     let mut h = 8.0;
     if has_text {
         h += 36.0;
     }
-    if has_sel {
-        h += 34.0;
-    }
+    h += sel_count as f32 * 34.0;
     if has_btns {
         h += 34.0;
     }
@@ -86,7 +85,7 @@ fn controls_height(n: &smooth_platform::notify::Note) -> f32 {
 pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
     let body = st.toast.as_ref().map_or("", |t| &t.note.body);
     let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
-    let extra_h = st.toast.as_ref().map_or(0.0, |t| controls_height(&t.note));
+    let extra_h = st.toast.as_ref().map_or(0.0, |t| actions_height(&t.note));
     (W, TOP + h + extra_h + 14.0)
 }
 pub fn draw(ui: &mut Ui) {
@@ -100,7 +99,7 @@ pub fn draw(ui: &mut Ui) {
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
     ui.text(&n.app, rect(X, 13.0, WORDS - 58.0, 17.0), 11.5, 400, c.faint);
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
-    let ctrl_h = controls_height(n);
+    let ctrl_h = actions_height(n);
     ui.p.text(&n.body, rect(X, TOP, WORDS, (a.h - TOP - ctrl_h - 14.0).max(0.0)), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
     if n.actions.is_empty() {
         if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
@@ -135,13 +134,13 @@ pub fn draw_actions(ui: &mut Ui, n: &smooth_platform::notify::Note, mut area: Re
     for inp in n.actions.inputs.iter().filter(|i| !i.choices.is_empty()) {
         let row = area.cut_top(30.0);
         area.cut_top(4.0);
-        let cur = st.reply_choices.get(&(n.id, inp.id.clone())).copied().or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial)).unwrap_or(0);
+        let cur = st.reply_choice(n.id, inp);
         let next = (cur + 1) % inp.choices.len();
         let cur_label = inp.choices.get(cur).map_or("", |(_, l)| l.as_str());
         let text = if inp.hint.is_empty() { cur_label.to_string() } else { format!("{}: {cur_label}", inp.hint) };
         ui.button(row, Some(g::DOWN), &text, Kind::Normal, Act::NoteChoice(n.id, inp.id.clone(), next));
     }
-    let reply_btn = n.actions.text_input().and_then(|_| n.actions.reply_button());
+    let reply_btn = n.actions.reply_button();
     let others: Vec<(usize, &smooth_core::toast::Action)> = n.actions.buttons.iter().enumerate().filter(|(i, _)| Some(*i) != reply_btn).collect();
     if !others.is_empty() {
         let row = area.cut_top(30.0);

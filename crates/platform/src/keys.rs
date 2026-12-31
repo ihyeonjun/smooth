@@ -166,6 +166,9 @@ struct Held {
 }
 
 impl Machine {
+    fn ctrl(&self) -> bool {
+        self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]
+    }
     /// Some releases never arrive: after Win+L they go to the lock screen, and a program
     /// running as administrator keeps its keys to itself. Without this the letters typed next
     /// would be taken for shortcuts.
@@ -240,7 +243,7 @@ impl Machine {
             VK_LWIN | VK_RWIN => {
                 if down {
                     if !was && !self.win {
-                        let with = self.alt || self.shift || self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+                        let with = self.alt || self.shift || self.ctrl();
                         (self.win, self.win_async, self.used, self.with, self.kept, self.win_at) = (true, false, false, with, false, now);
                         self.hidden = on.deaf && !on.their_start && (on.win || on.win_only);
                     }
@@ -293,7 +296,7 @@ impl Machine {
             _ => {}
         }
         // Together with another key they can be the shortcut of a program, and Windows takes them for the volume if nobody does.
-        let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
+        let plain = !self.win && !self.alt && !self.shift && !self.ctrl();
         if on.volume && plain {
             let k = match v {
                 VK_VOLUME_UP => Some(Key::VolumeUp),
@@ -314,7 +317,7 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
         // Not with AltGr, which is Ctrl and Alt together: it types.
-        if on.above_tab && self.alt && !self.win && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+        if on.above_tab && self.alt && !self.win && !self.ctrl() {
             // Windows has no such key, and our switcher would not be seen.
             if on.locked {
                 return out;
@@ -324,7 +327,7 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchApp(self.shift)) };
         }
         // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
-        if (on.win || on.win_only) && !on.their_start && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+        if (on.win || on.win_only) && !on.their_start && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && self.ctrl() {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
         if on.switching && self.alt {
@@ -337,7 +340,7 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
         if self.win {
-            let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            let ctrl = self.ctrl();
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
@@ -366,7 +369,7 @@ impl Machine {
             }
             if self.hidden {
                 self.win_at = now;
-                let alone = !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
+                let alone = !self.alt && !self.ctrl();
                 if alone && native(v, self.shift) {
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Native(vk, self.shift)) };
                 }
@@ -551,7 +554,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
-                    let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.down[VK_LCONTROL.0 as usize] || m.down[VK_RCONTROL.0 as usize];
+                    let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.ctrl();
                     should_probe_deaf(vk, down, m.win, other_mod, &on, REFUSED.load(Relaxed))
                 });
                 on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();

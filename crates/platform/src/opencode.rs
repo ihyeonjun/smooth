@@ -57,7 +57,7 @@ fn sessions(db: &Db, tables: &str, now: i64) -> Option<Vec<Row>> {
         let [id, title, directory, parent, run, status, request] = <[String; 7]>::try_from(v).ok()?;
         let project = directory.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_string();
         let title = if title.trim().is_empty() { "OpenCode".into() } else { title };
-        Some(Row { id, title, project, parent, run, status, request, ..Default::default() })
+        Some(Row { id, title, project, parent, run, status, request })
     };
     rows.into_iter().map(row).collect()
 }

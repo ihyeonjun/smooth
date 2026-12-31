@@ -90,7 +90,7 @@ fn on_desktop() -> Vec<(App, bool)> {
         if path.extension()?.eq_ignore_ascii_case("url") {
             return starts_a_game(&crate::util::read(&path)?).then_some((App { id, ..app }, false));
         }
-        let i = item(&id).ok()?.cast::<IShellItem2>().ok()?;
+        let i = item2(&id)?;
         let target = prop(&i, &PKEY_Link_TargetParsingPath);
         // Asking for a file on the network could wake a computer that sleeps.
         let program = target.to_lowercase().ends_with(".exe") && !target.starts_with("\\\\") && Path::new(&target).is_file();
@@ -322,13 +322,29 @@ fn item(id: &str) -> Result<IShellItem> {
     }
 }
 
+fn item2(id: &str) -> Option<IShellItem2> {
+    item(id).ok()?.cast().ok()
+}
+fn expand_env(s: &str) -> String {
+    let mut b = vec![0u16; 32_768];
+    unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut b)) };
+    crate::util::text(&b)
+}
+fn shell_bitmap(it: &IShellItem, px: i32, flags: SIIGBF) -> Option<Pixels> {
+    unsafe {
+        let f: IShellItemImageFactory = it.cast().ok()?;
+        let b = f.GetImage(SIZE { cx: px, cy: px }, flags).ok()?;
+        let p = image::from_hbitmap(b);
+        let _ = DeleteObject(b.into());
+        p
+    }
+}
+
 /// The program behind a shortcut, and the arguments it is started with.
 fn behind(id: &str) -> (String, String) {
-    let Some(i) = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { return Default::default() };
+    let Some(i) = item2(id) else { return Default::default() };
     // Windows fills in `%windir%` and the like for a shortcut, but not for a program.
-    let mut args = vec![0u16; 32_768];
-    unsafe { ExpandEnvironmentStringsW(&HSTRING::from(prop(&i, &PKEY_Link_Arguments)), Some(&mut args)) };
-    (prop(&i, &PKEY_Link_TargetParsingPath), crate::util::text(&args))
+    (prop(&i, &PKEY_Link_TargetParsingPath), expand_env(&prop(&i, &PKEY_Link_Arguments)))
 }
 
 /// The best of the pictures in a folder that are meant to stand without a coloured plate, on a dark ground or a `light` one.
@@ -354,7 +370,7 @@ fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if !id.contains('!') || id.contains('\\') {
         return None;
     }
-    let i: IShellItem2 = item(id).ok()?.cast().ok()?;
+    let i = item2(id)?;
     let (logo, name) = (prop(&i, &PACKAGE_LOGO), prop(&i, &PACKAGE_NAME));
     if logo.is_empty() || name.is_empty() {
         return None;
@@ -382,17 +398,8 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(p) = bare(id, px, light) {
         return Some(image::trim(p));
     }
-    unsafe {
-        let it = item(id).ok()?;
-        if let Some(p) = drawn(&it, px) {
-            return Some(image::trim(p));
-        }
-        let f: IShellItemImageFactory = it.cast().ok()?;
-        let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY).ok()?;
-        let p = image::from_hbitmap(b);
-        let _ = DeleteObject(b.into());
-        p.map(image::trim)
-    }
+    let it = item(id).ok()?;
+    drawn(&it, px).or_else(|| shell_bitmap(&it, px, SIIGBF_ICONONLY)).map(image::trim)
 }
 /// Is there an icon in this program, or in what a shortcut names? Some only give one to their windows.
 pub fn has_icon(path: &str) -> bool {
@@ -442,13 +449,7 @@ fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
 }
 /// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
 pub fn preview(path: &str, px: i32) -> Option<Pixels> {
-    unsafe {
-        let f: IShellItemImageFactory = item(path).ok()?.cast().ok()?;
-        let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT).ok()?;
-        let p = image::from_hbitmap(b);
-        let _ = DeleteObject(b.into());
-        p
-    }
+    shell_bitmap(&item(path).ok()?, px, SIIGBF_RESIZETOFIT)
 }
 /// Open a file the way "Open with" does, in the program whose name has `part` in it. Newer versions of the Snipping
 /// Tool take files in no other way.
@@ -513,7 +514,7 @@ pub fn listener(id: &str) -> Option<GUID> {
         return None;
     }
     if let Some((_, app)) = id.split_once('!') {
-        let place = prop(&item(id).ok()?.cast().ok()?, &PACKAGE_PLACE);
+        let place = prop(&item2(id)?, &PACKAGE_PLACE);
         return class(&smooth_core::toast::listener(&crate::util::read(Path::new(&place).join("AppxManifest.xml"))?, app)?);
     }
     fn find(at: &Path, id: &str, depth: u32) -> Option<GUID> {
@@ -522,7 +523,7 @@ pub fn listener(id: &str) -> Option<GUID> {
             // Windows takes its time with each. Most of them do not even have the name in them.
             let name: Vec<u8> = id.encode_utf16().flat_map(u16::to_le_bytes).collect();
             std::fs::read(p).ok()?.windows(name.len()).any(|b| b == name).then_some(())?;
-            let i: IShellItem2 = item(&p.to_string_lossy()).ok()?.cast().ok()?;
+            let i = item2(&p.to_string_lossy())?;
             unsafe { i.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID) }.ok().filter(|_| prop(&i, &PKEY_AppUserModel_ID) == id)
         });
         own.or_else(|| folders.iter().filter(|_| depth < 5).find_map(|f| find(f, id, depth + 1)))
@@ -622,7 +623,7 @@ pub fn starts_something(file: &str) -> bool {
 /// What is behind such a file. A program is its own shortcut.
 pub fn shortcut(file: &str) -> Shortcut {
     let program = file.to_lowercase().ends_with(".exe").then(|| file.to_string());
-    let read = || shortcut_of(&item(file).ok()?.cast().ok()?);
+    let read = || shortcut_of(&item2(file)?);
     program.map(|p| Shortcut { id: p.clone(), program: p, file: file.into() }).or_else(|| game_link(file)).or_else(read).unwrap_or_else(|| Shortcut { file: file.into(), ..Default::default() })
 }
 
@@ -683,10 +684,8 @@ pub fn start_pins() -> Option<Vec<Shortcut>> {
     let found = pins.into_iter().filter_map(|p| match p {
         Exported::App(id) => item(&id).ok().map(|_| Shortcut { id, ..Default::default() }),
         Exported::Link(file) => {
-            let mut b = vec![0u16; 32_768];
-            unsafe { ExpandEnvironmentStringsW(&HSTRING::from(file), Some(&mut b)) };
-            let file = crate::util::text(&b);
-            game_link(&file).or_else(|| shortcut_of(&item(&file).ok()?.cast().ok()?))
+            let file = expand_env(&file);
+            game_link(&file).or_else(|| shortcut_of(&item2(&file)?))
         }
     });
     Some(found.collect())

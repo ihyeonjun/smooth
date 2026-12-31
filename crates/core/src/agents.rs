@@ -1,6 +1,5 @@
 //! What agents are doing. Those of OpenCode are worked out from their own records here, those of GitHub Copilot in `copilot`.
 use crate::config::Agents;
-use serde_json::Value;
 
 /// The program an agent works in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,12 +33,8 @@ pub struct Row {
     /// The last run that has begun, and how it is going.
     pub run: String,
     pub status: String,
-    /// Another message is waiting for its turn.
-    pub queued: bool,
     /// What kind of answer it asks for.
     pub request: String,
-    /// Work that goes on after the run, as JSON.
-    pub background: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,20 +79,11 @@ pub struct Agent {
 fn phase(r: &Row) -> Phase {
     match r.request.as_str() {
         "user_input" => return Phase::Question,
-        "" | "auth_refresh" => {}
+        "" => {}
         _ => return Phase::Approval,
     }
-    let tasks = serde_json::from_str::<Value>(&r.background).ok();
-    let tasks = tasks.as_ref().and_then(Value::as_array).map_or(&[][..], |a| a);
-    let is = |t: &Value, k: &str| t[k].as_bool() == Some(true);
-    if tasks.iter().any(|t| is(t, "needsUserAction")) {
-        return Phase::Question;
-    }
-    // A command left running does not keep a thread from being done, a helper does.
-    let more = r.queued || tasks.iter().any(|t| is(t, "awaited") || matches!(t["kind"].as_str(), Some("subagent" | "background_task")));
     match r.status.as_str() {
-        "preparing" | "starting" | "running" | "waiting" => Phase::Working,
-        "completed" if more => Phase::Working,
+        "running" => Phase::Working,
         "completed" => Phase::Done,
         "failed" => Phase::Failed,
         _ => Phase::Idle,
@@ -154,29 +140,20 @@ mod tests {
     }
     #[test]
     fn each_state_has_its_meaning() {
-        for (s, p) in [("running", Phase::Working), ("waiting", Phase::Working), ("completed", Phase::Done), ("failed", Phase::Failed), ("interrupted", Phase::Idle), ("", Phase::Idle)] {
+        for (s, p) in [("running", Phase::Working), ("completed", Phase::Done), ("failed", Phase::Failed), ("interrupted", Phase::Idle), ("", Phase::Idle)] {
             assert_eq!(one(row("a", s)), p, "{s}");
         }
         assert_eq!(one(Row { request: "user_input".into(), ..row("a", "running") }), Phase::Question);
         assert_eq!(one(Row { request: "command".into(), ..row("a", "running") }), Phase::Approval);
-        assert_eq!(one(Row { request: "auth_refresh".into(), ..row("a", "running") }), Phase::Working);
-    }
-    #[test]
-    fn it_is_not_done_while_something_goes_on() {
-        let with = |b: &str| one(Row { background: b.into(), ..row("a", "completed") });
-        assert_eq!(one(Row { queued: true, ..row("a", "completed") }), Phase::Working);
-        assert_eq!(with(r#"[{"taskId":"x","kind":"subagent"}]"#), Phase::Working);
-        assert_eq!(with(r#"[{"taskId":"x","kind":"command","awaited":true}]"#), Phase::Working);
-        assert_eq!(with(r#"[{"taskId":"x","kind":"command","needsUserAction":true}]"#), Phase::Question);
-        for quiet in [r#"[{"taskId":"x","kind":"command"}]"#, "[]", "null", "", "{", r#"{"kind":"subagent"}"#] {
-            assert_eq!(with(quiet), Phase::Done, "{quiet}");
-        }
     }
     #[test]
     fn a_helper_speaks_through_its_thread() {
-        let asks = Row { parent: "b".into(), request: "command".into(), ..row("c", "running") };
+        let asks = Row { parent: "b".into(), request: "user_input".into(), ..row("c", "running") };
         let v = agents(&[row("a", "running"), Row { parent: "a".into(), ..row("b", "running") }, asks.clone()], Maker::OpenCode);
-        assert_eq!((v.len(), v[0].phase, v[0].title.as_str()), (1, Phase::Approval, "a"));
+        assert_eq!((v.len(), v[0].phase, v[0].title.as_str()), (1, Phase::Question, "a"));
+        let approves = Row { parent: "a".into(), request: "command".into(), ..row("b", "running") };
+        let v = agents(&[row("a", "running"), approves], Maker::OpenCode);
+        assert_eq!((v.len(), v[0].phase), (1, Phase::Approval));
         // One that goes in circles.
         assert!(agents(&[Row { parent: "c".into(), ..row("b", "running") }, asks], Maker::OpenCode).is_empty());
     }
@@ -185,6 +162,7 @@ mod tests {
         let v = |s: &str, run: &str| agents(&[Row { run: run.into(), ..row("a", s) }], Maker::OpenCode);
         let phases = |was: &[Agent], now: &[Agent]| news(was, now).iter().map(|a| a.phase).collect::<Vec<_>>();
         assert_eq!(phases(&v("running", "1"), &v("completed", "1")), [Phase::Done]);
+        assert_eq!(phases(&v("running", "1"), &v("failed", "1")), [Phase::Failed]);
         assert_eq!(phases(&v("completed", "1"), &v("completed", "2")), [Phase::Done], "it was over before the next look");
         assert_eq!(phases(&v("completed", "1"), &v("completed", "1")), []);
         assert_eq!(phases(&[], &v("completed", "1")), []);

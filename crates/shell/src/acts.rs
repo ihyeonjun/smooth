@@ -171,7 +171,7 @@ impl App {
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
+            Act::Launch(id) | Act::NewWindow(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::Jump(exe, args) => {
                 self.expect();
@@ -181,7 +181,6 @@ impl App {
                 });
             }
             Act::Document(id, file) => self.open_files(id, vec![file]),
-            Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -446,11 +445,7 @@ impl App {
                 }
             }
             Act::NoteReply(0) => {
-                self.st.reply_note = None;
-                self.st.drafts.insert(Field::Reply, TextBox::default());
-                if self.st.field == Some(Field::Reply) {
-                    self.set_field(None);
-                }
+                self.clear_reply();
                 self.dirty |= topic::NOTES | topic::VIEW;
             }
             Act::NoteReply(id) => {
@@ -484,17 +479,10 @@ impl App {
                             if self.st.reply_note == Some(id) || self.st.toast.as_ref().is_some_and(|t| t.note.id == id) { self.st.draft(Field::Reply).to_string() } else { inp.initial.clone() };
                         inputs.push((inp.id.clone(), text));
                     } else {
-                        let chosen = self.st.reply_choices.get(&(id, inp.id.clone())).copied().or_else(|| inp.choices.iter().position(|(cid, _)| cid == &inp.initial)).unwrap_or(0);
+                        let chosen = self.st.reply_choice(id, inp);
                         if let Some((cid, _)) = inp.choices.get(chosen) {
                             inputs.push((inp.id.clone(), cid.clone()));
                         }
-                    }
-                }
-                if self.st.reply_note == Some(id) {
-                    self.st.reply_note = None;
-                    self.st.drafts.insert(Field::Reply, TextBox::default());
-                    if self.st.field == Some(Field::Reply) {
-                        self.set_field(None);
                     }
                 }
                 self.dismiss(id);
@@ -527,11 +515,8 @@ impl App {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
-                self.st.reply_note = None;
+                self.clear_reply();
                 self.st.reply_choices.clear();
-                if self.st.field == Some(Field::Reply) {
-                    self.set_field(None);
-                }
                 self.dirty |= topic::NOTES;
             }
             Act::CopyCode => {
@@ -1006,6 +991,13 @@ impl App {
             self.close(true);
         }
     }
+    fn clear_reply(&mut self) {
+        self.st.reply_note = None;
+        self.st.drafts.insert(Field::Reply, TextBox::default());
+        if self.st.field == Some(Field::Reply) {
+            self.set_field(None);
+        }
+    }
     fn dismiss(&mut self, id: u32) {
         // Windows may have filed the message of a tray icon under a number of its own.
         let shown = self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == 0 && id == 0);
@@ -1018,11 +1010,7 @@ impl App {
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.reply_note == Some(id) {
-            self.st.reply_note = None;
-            self.st.drafts.insert(Field::Reply, TextBox::default());
-            if self.st.field == Some(Field::Reply) {
-                self.set_field(None);
-            }
+            self.clear_reply();
         }
         self.st.reply_choices.retain(|(nid, _), _| *nid != id);
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {

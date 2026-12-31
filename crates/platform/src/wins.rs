@@ -96,9 +96,20 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE) || ex.contains(WS_EX_TOOLWINDOW | WS_EX_LAYERED) && !ex.contains(WS_EX_APPWINDOW)
 }
 
+fn ex_style(h: HWND) -> WINDOW_EX_STYLE {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32)
+}
+fn style(h: HWND) -> WINDOW_STYLE {
+    WINDOW_STYLE(unsafe { GetWindowLongW(h, GWL_STYLE) } as u32)
+}
+pub(crate) fn monitor_info(m: HMONITOR) -> Option<MONITORINFO> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(m, &mut i).as_bool() }.then_some(i)
+}
+
 /// A Store app in full screen, or a small one that stays on top.
 fn store_app_above(h: HWND) -> bool {
-    WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
+    ex_style(h).contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
 }
 /// Windows lets no other program take the front from such an app; only its own Alt+Tab can, or a click on another window.
 pub fn front_is_locked() -> bool {
@@ -130,7 +141,7 @@ fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
         if !IsWindowVisible(h).as_bool() {
             return None;
         }
-        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let ex = ex_style(h);
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return None;
@@ -178,13 +189,9 @@ fn process_aumid(pid: u32) -> Option<String> {
 }
 fn owner_of(h: HWND) -> Owner {
     unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
         // Store apps live inside a frame that belongs to someone else, and are not in it while they are out of sight. The one
         // whose frame it is must not be taken for them: ending it would close them all.
-        if class(h) == "ApplicationFrameWindow" {
-            pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
-        }
+        let pid = if class(h) == "ApplicationFrameWindow" { FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid) } else { self::pid(h) };
         Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
     }
 }
@@ -341,11 +348,8 @@ pub fn follow(rooms: &[(isize, Sides, Sides)]) {
                 continue;
             }
             let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
-            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let Some((_, old, new)) = rooms.iter().find(|x| x.0 == monitor.0 as isize) else { continue };
-            if !GetMonitorInfoW(monitor, &mut m).as_bool() {
-                continue;
-            }
+            let Some(m) = monitor_info(monitor) else { continue };
             let (now, s) = ([r.left, r.top, r.right, r.bottom], m.rcMonitor);
             let most = 20 * GetDpiForWindow(h).max(96) as i32 / 96;
             // On the way from one room to the other all of the screen is free for a moment. Whoever covers that without a border
@@ -387,17 +391,13 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         let w = hwnd(h);
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         GetWindowPlacement(w, &mut p).ok()?;
-        let info = |m: HMONITOR| {
-            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            GetMonitorInfoW(m, &mut i).as_bool().then_some(i)
-        };
         let dpi = |m: HMONITOR| {
             let (mut x, mut y) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
             x as f32
         };
         let (was, to) = (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST));
-        let (old, new) = (info(was)?, info(to)?);
+        let (old, new) = (monitor_info(was)?, monitor_info(to)?);
         let hidden = IsIconic(w).as_bool();
         let maximized = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
         if maximized && !hidden && was == to {
@@ -483,13 +483,12 @@ pub fn minimize(h: isize) {
 pub fn resize(h: isize, up: bool) {
     unsafe {
         let w = hwnd(h);
-        let style = GetWindowLongW(w, GWL_STYLE) as u32;
         let (needs, to) = match (up, IsZoomed(w).as_bool()) {
             (true, _) => (WS_MAXIMIZEBOX, SW_MAXIMIZE),
             (false, true) => (WS_MAXIMIZEBOX, SW_RESTORE),
             (false, false) => (WS_MINIMIZEBOX, SW_MINIMIZE),
         };
-        if style & needs.0 != 0 {
+        if style(w).contains(needs) {
             let _ = ShowWindowAsync(w, to);
         }
     }
@@ -498,13 +497,10 @@ pub fn resize(h: isize, up: bool) {
 pub fn halve(h: isize, right: bool) {
     unsafe {
         let w = hwnd(h);
-        if GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 || hung(h) || fullscreen(h).is_some() {
+        if !style(w).contains(WS_THICKFRAME) || hung(h) || fullscreen(h).is_some() {
             return;
         }
-        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut i).as_bool() {
-            return;
-        }
+        let Some(i) = monitor_info(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)) else { return };
         if IsZoomed(w).as_bool() {
             let _ = ShowWindow(w, SW_RESTORE);
         }
@@ -541,9 +537,7 @@ pub fn hung(h: isize) -> bool {
 }
 /// The process that draws the desktop.
 pub fn is_shell(pid: u32) -> bool {
-    let mut p = 0;
-    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
-    pid == 0 || pid == p
+    pid == 0 || pid == self::pid(unsafe { GetShellWindow() })
 }
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
@@ -616,31 +610,20 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) || !GetPropW(w, w!("NonRudeHWND")).is_invalid() {
             return None;
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(w, Some(&mut pid));
-        if pid == GetCurrentProcessId() {
-            return None;
-        }
-        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
-        if overlay_style(ex) {
+        if pid(w) == GetCurrentProcessId() || overlay_style(ex_style(w)) {
             return None;
         }
         let mut r = RECT::default();
         GetWindowRect(w, &mut r).ok()?;
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
-        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(m, &mut i).as_bool() {
-            return None;
-        }
-        let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        let i = monitor_info(m)?;
+        is_fullscreen_window(&class(w), style(w), IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
     }
 }
 /// Is this a window for a moment, right over `ours`? A screenshot tool puts one over everything, and the taskbar would not show
 /// it. It hides the bar without any help. One that left for it would come back afterwards, as if something had happened.
 pub fn lies_over(h: isize, ours: isize) -> bool {
-    let top = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
-    top && !stays(h) && above(h, ours) && !game_running()
+    ex_style(hwnd(h)).contains(WS_EX_TOPMOST) && !stays(h) && above(h, ours) && !game_running()
 }
 fn above(h: isize, other: isize) -> bool {
     let next = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDNEXT).ok() };
@@ -651,16 +634,14 @@ fn above(h: isize, other: isize) -> bool {
 /// `fullscreen` leaves out, and nothing but the name of the program tells them apart.
 pub fn scaled() -> Vec<isize> {
     let on = |w: HWND| unsafe {
-        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
         // What takes longer comes last. Few windows are above all others, and hardly one of them is as large as this.
-        if !ex.contains(WS_EX_TOPMOST) || !IsWindowVisible(w).as_bool() || cloaked(w) {
+        if !ex_style(w).contains(WS_EX_TOPMOST) || !IsWindowVisible(w).as_bool() || cloaked(w) {
             return None;
         }
         let mut r = RECT::default();
         GetWindowRect(w, &mut r).ok()?;
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
-        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let there = GetMonitorInfoW(m, &mut i).as_bool() && is_fullscreen_window(&class(w), WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32), IsZoomed(w).as_bool(), r, i.rcMonitor, || false);
+        let there = monitor_info(m).is_some_and(|i| is_fullscreen_window(&class(w), style(w), IsZoomed(w).as_bool(), r, i.rcMonitor, || false));
         (there && process_path(pid(w)).is_some_and(|exe| is_scaler(&exe))).then_some(m.0 as isize)
     };
     all().into_iter().filter_map(on).collect()
@@ -704,8 +685,7 @@ pub fn fills(h: isize, monitor: isize) -> bool {
         if m.0 as isize != monitor || IsIconic(w).as_bool() || cloaked(w) {
             return false;
         }
-        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        IsZoomed(w).as_bool() || GetMonitorInfoW(m, &mut i).as_bool() && seen(w).is_some_and(|r| covers(r, i.rcWork))
+        IsZoomed(w).as_bool() || monitor_info(m).is_some_and(|i| seen(w).is_some_and(|r| covers(r, i.rcWork)))
     }
 }
 fn is_shell_overlay(class: &str, exe: &str) -> bool {
@@ -734,15 +714,14 @@ pub fn shell_overlay(h: isize) -> bool {
     }
     unsafe {
         let w = hwnd(h);
-        let mut p = 0;
-        GetWindowThreadProcessId(w, Some(&mut p));
+        let mut p = pid(w);
         if p == 0 || p == GetCurrentProcessId() {
             return false;
         }
         let c = class(w);
         if c == "ApplicationFrameWindow" {
             if let Ok(inner) = FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None) {
-                GetWindowThreadProcessId(inner, Some(&mut p));
+                p = pid(inner);
             }
         }
         let exe = process_path(p).unwrap_or_default();
@@ -813,8 +792,7 @@ fn bubble_size(r: RECT, screen: RECT) -> bool {
 fn is_bubble(h: HWND) -> bool {
     unsafe {
         let mut r = RECT::default();
-        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && bubble_size(r, m.rcMonitor)
+        GetWindowRect(h, &mut r).is_ok() && monitor_info(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)).is_some_and(|m| bubble_size(r, m.rcMonitor))
     }
 }
 /// Hide it, if it is still what it was. Explorer shows it again by itself the next time, whether we are there or not.
@@ -857,12 +835,11 @@ const BELOW: i32 = 30000;
 /// program, but is narrower.
 fn is_banner(h: HWND) -> bool {
     unsafe {
-        let (mut r, mut p) = (RECT::default(), 0);
+        let mut r = RECT::default();
         if class(h) != "Windows.UI.Core.CoreWindow" || GetWindowRect(h, &mut r).is_err() || !banner_wide(r.right - r.left, GetDpiForWindow(h)) {
             return false;
         }
-        GetWindowThreadProcessId(h, Some(&mut p));
-        process_path(p).is_some_and(|e| file_stem(&e).eq_ignore_ascii_case("ShellExperienceHost"))
+        process_path(pid(h)).is_some_and(|e| file_stem(&e).eq_ignore_ascii_case("ShellExperienceHost"))
     }
 }
 fn banner_wide(w: i32, dpi: u32) -> bool {
