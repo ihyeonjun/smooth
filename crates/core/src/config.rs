@@ -1838,7 +1838,7 @@ mod tests {
     }
     #[test]
     fn languages_round_trip() {
-        for lang in ["auto", "en", "pl", "ru"] {
+        for lang in ["auto", "en", "ja", "ko"] {
             let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
             assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
             assert_eq!(c.general.language, lang);

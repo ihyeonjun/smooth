@@ -277,8 +277,9 @@ mod tests {
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
-        assert_eq!(first("таймер 10"), "Timer 10m");
-        assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
+        assert_eq!(first("타이머 10"), "Timer 10m");
+        assert_eq!(first("타이머 1시간 30분"), "Timer 1h 30m");
+        assert_eq!(first("タイマー 10"), "Timer 10m");
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");

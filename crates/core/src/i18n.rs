@@ -383,10 +383,7 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!(
-    "en" "id" "ca" "cs" "da" "de" "et" "es" "fr" "hr" "it" "lv" "lt" "hu" "nl" "nb" "pl" "pt" "ro" "sk" "sl" "sr" "fi" "sv" "vi" "tr"
-    "el" "bg" "kk" "ru" "uk" "ar" "fa" "hi" "bn" "th" "ja" "zh-cn" "zh-tw" "ko"
-);
+languages!("en" "ja" "ko");
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -643,148 +640,44 @@ mod tests {
         assert_eq!(language_code(), "en");
         assert!(!decimal_comma());
         assert_eq!((exact(90), pair("Wi-Fi", 1)), ("1m 30s".into(), "Wi-Fi: 1".into()));
+        assert_eq!((rtl(), zero(), together("4 × 3".into())), (false, '0', "4 × 3".into()));
 
-        set_language("pl");
-        assert_eq!((0..7).map(|d| capital(weekday(d))).collect::<String>(), "PoniedziałekWtorekŚrodaCzwartekPiątekSobotaNiedziela");
-        assert_eq!([f(1), f(3), f(5), f(12), f(22)], ["1 okno", "3 okna", "5 okien", "12 okien", "22 okna"].map(String::from));
-        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "czwartek, 24 grudnia");
-        assert_eq!(tr("Settings"), "Ustawienia");
-        assert_eq!(language_code(), "pl");
-        assert!(decimal_comma());
-        assert_eq!(exact(90), "1m 30s");
-
-        set_language("ru");
-        assert_eq!(tr("Settings"), "Настройки");
+        set_language("ko");
+        assert_eq!(tr("Settings"), "설정");
         assert_eq!(tr("A missing translation"), "A missing translation");
-        assert_eq!(language_code(), "ru");
-        assert!(decimal_comma());
-        assert_eq!(capital(weekday(3)), "Четверг");
-        assert_eq!((weekday_short(0), weekday_short(6), weekday_short(7)), ("пн", "вс", "пн"));
-        assert_eq!((month(1), month(12)), ("Январь", "Декабрь"));
-        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "четверг, 24 декабря");
-        assert_eq!(long_date(crate::date::Date::new(2026, 1, 1)), "четверг, 1 января");
-        assert_eq!(
-            [f(0), f(1), f(2), f(5), f(11), f(12), f(14), f(21), f(22), f(101), f(111), f(112), f(122)],
-            ["0 окон", "1 окно", "2 окна", "5 окон", "11 окон", "12 окон", "14 окон", "21 окно", "22 окна", "101 окно", "111 окон", "112 окон", "122 окна"].map(String::from)
-        );
-        assert_eq!(plural(2, "agent at work", "agents at work"), "2 агента работают");
-        assert_eq!(plural(5, "account with limits", "accounts with limits"), "5 аккаунтов с лимитами");
-        assert_eq!(plural(3, "a thing", "things"), "3 things");
-        assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4ч 13м".into(), "1м 30с".into()));
+        assert_eq!(language_code(), "ko");
+        assert!(!decimal_comma());
+        assert_eq!((weekday_short(0), weekday_short(6), weekday_short(7)), ("월", "일", "월"));
+        assert_eq!((month(1), month(12)), ("1월", "12월"));
+        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "12월 24일 목요일");
+        assert_eq!(month_year(crate::date::Date::new(2026, 12, 24)), "2026년 12월");
+        assert_eq!((f(1), f(5)), ("창 1개".into(), "창 5개".into()));
+        assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4시간 13분".into(), "1분 30초".into()));
+
+        set_language("ja");
+        assert_eq!(language_code(), "ja");
+        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "12月24日 木曜日");
+        assert_eq!(month_year(crate::date::Date::new(2026, 12, 24)), "2026年12月");
+        assert_eq!(f(5), "5 個のウィンドウ");
 
         set_language("klingon");
         assert_eq!(language_code(), "en");
     }
     #[test]
-    fn from_right_to_left() {
-        let _g = alone();
-        let d = crate::date::Date::new(2026, 12, 24);
-        set_language("en");
-        assert_eq!((rtl(), zero(), together("4 × 3".into())), (false, '0', "4 × 3".into()));
-        set_language("ar");
-        assert_eq!((rtl(), zero()), (true, '0'), "which digits they are depends on the country");
-        let f = |n| plural(n, "window", "windows");
-        assert_eq!([0, 1, 2, 3, 10, 11, 99].map(f), ["لا نوافذ", "نافذة واحدة", "نافذتان", "3 نوافذ", "10 نوافذ", "11 نافذة", "99 نافذة"].map(String::from));
-        assert_eq!([100, 102, 103, 111, 1000].map(f), ["100 نافذة", "102 نافذة", "103 نوافذ", "111 نافذة", "1000 نافذة"].map(String::from));
-        assert_eq!((long_date(d), month_year(d)), ("الخميس، 24 ديسمبر".into(), "ديسمبر 2026".into()));
-        assert_eq!(crate::date::clock(13 * 60 + 5, false), "1:05 م");
-        set_language("fa");
-        assert_eq!((rtl(), zero()), (true, '۰'));
-        assert_eq!((f(1), f(5)), ("1 پنجره".into(), "5 پنجره".into()));
-        assert_eq!((long_date(d), month_year(d)), ("پنجشنبه، 24 دسامبر".into(), "دسامبر 2026".into()));
-        assert_eq!((weekday_short(5), weekday_alone(5)), ("ش", "شنبه"));
-        assert_eq!(crate::date::clock(0, false), "12:00 ق.ظ");
-        assert_eq!(comma(), "، ");
-        assert_eq!(together("4 × 3".into()), "\u{200e}4 × 3\u{200e}\u{200f}");
-        set_language("en");
-    }
-    #[test]
     fn the_system_language_and_the_choice() {
-        assert_eq!(["ru-RU", "pl", "PL_pl", "en-US", "plt-MG", ""].map(detect), ["ru", "pl", "pl", "en", "en", "en"]);
-        assert_eq!([resolve("auto", "pl"), resolve("ru", "pl"), resolve("klingon", "pl"), resolve("klingon", "klingon"), resolve("en", "pl")], ["pl", "ru", "pl", "en", "en"]);
+        assert_eq!(["ko-KR", "ja-JP", "JA_jp", "en-US", "fr-FR", ""].map(detect), ["ko", "ja", "ja", "en", "en", "en"]);
+        assert_eq!([resolve("auto", "ko"), resolve("ja", "ko"), resolve("klingon", "ko"), resolve("klingon", "klingon"), resolve("en", "ko")], ["ko", "ja", "ko", "en", "en"]);
     }
     #[test]
-    fn every_name_of_a_language_in_windows() {
-        let some = [
-            ("zh-CN", "zh-cn"),
-            ("zh-Hans-SG", "zh-cn"),
-            ("zh-TW", "zh-tw"),
-            ("zh-HK", "zh-tw"),
-            ("zh-Hant-MO", "zh-tw"),
-            ("pt-BR", "pt"),
-            ("pt-PT", "pt"),
-            ("es-MX", "es"),
-            ("de-AT", "de"),
-            ("ja-JP", "ja"),
-            ("uk-UA", "uk"),
-            ("hi-IN", "hi"),
-            ("et-EE", "et"),
-            ("lv-LV", "lv"),
-            ("lt-LT", "lt"),
-            ("sl-SI", "sl"),
-            ("sr-Cyrl-RS", "sr"),
-            ("sr-Latn-RS", "sr"),
-            ("hr-BA", "hr"),
-            ("hr-HR", "hr"),
-            ("bg-BG", "bg"),
-            ("ro-MD", "ro"),
-            ("ro-RO", "ro"),
-            ("el-GR", "el"),
-            ("fi-FI", "fi"),
-            ("nn-NO", "nb"),
-            ("nb-NO", "nb"),
-            ("da-DK", "da"),
-            ("sv-SE", "sv"),
-            ("nl-BE", "nl"),
-            ("nl-NL", "nl"),
-            ("kk-KZ", "kk"),
-            ("th-TH", "th"),
-            ("bn-IN", "bn"),
-            ("bn-BD", "bn"),
-            ("sk-SK", "sk"),
-            ("id-ID", "id"),
-            ("ca-ES", "ca"),
-            ("ar-SA", "ar"),
-            ("ar-EG", "ar"),
-            ("fa-IR", "fa"),
-            ("sw-KE", "en"),
-        ];
-        for (name, code) in some {
-            assert_eq!(detect(name), code, "{name}");
-        }
-    }
-    #[test]
-    fn numbers_and_dates_of_other_languages() {
+    fn noon_clock_formats() {
         let _g = alone();
-        let d = crate::date::Date::new(2026, 12, 24);
-        let all = [
-            ("cs", "čtvrtek 24. prosince", "Prosinec 2026", "5 oken"),
-            ("de", "Donnerstag, 24. Dezember", "Dezember 2026", "5 Fenster"),
-            ("es", "jueves, 24 de diciembre", "Diciembre de 2026", "5 ventanas"),
-            ("hu", "december 24., csütörtök", "2026. december", "5 ablak"),
-            ("vi", "Thứ Năm, 24 tháng 12", "Tháng 12, 2026", "5 cửa sổ"),
-            ("ja", "12月24日 木曜日", "2026年12月", "5 個のウィンドウ"),
-            ("ko", "12월 24일 목요일", "2026년 12월", "창 5개"),
-            ("zh-cn", "12月24日 星期四", "2026年12月", "5 个窗口"),
-        ];
-        for (code, day, month, windows) in all {
-            set_language(code);
-            assert_eq!([long_date(d), month_year(d), plural(5, "window", "windows")], [day, month, windows].map(String::from), "{code}");
-        }
         let noon = |code: &str| {
             set_language(code);
             [0, 13 * 60 + 5].map(|m| crate::date::clock(m, false))
         };
         assert_eq!(noon("en"), ["12:00 AM", "1:05 PM"]);
-        assert_eq!(noon("zh-tw"), ["上午12:00", "下午1:05"]);
-        assert_eq!(noon("es"), ["12:00 a. m.", "1:05 p. m."]);
-        set_language("tr");
-        assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
-        set_language("fr");
-        assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
-        assert_eq!((long_date(crate::date::Date::new(2027, 1, 1)), pair("Wi-Fi", 1)), ("vendredi 1er janvier".into(), "Wi-Fi\u{a0}: 1".into()));
-        assert_eq!(crate::calendars::Day::read("1|rajab|rajab|1448|1 rajab|1/7/1448").unwrap().full, "1er rajab");
-        assert_eq!(weekday_and_day(4, "1", "farvardin"), "vendredi 1er farvardin");
+        assert_eq!(noon("ko"), ["오전 12:00", "오후 1:05"]);
+        assert_eq!(noon("ja"), ["午前12:00", "午後1:05"]);
         set_language("en");
     }
     #[test]
@@ -811,7 +704,7 @@ mod tests {
             assert!(w.short.iter().all(|s| w.days.iter().any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);
             assert!(w.months.len() == 12 && w.months.iter().all(|m| m.iter().any(|m| !m.short)), "{}: @add_months", l.code);
         }
-        let first = find("pl").unwrap().texts();
+        let first = find("ko").unwrap().texts();
         for l in LOCALES.iter().skip(1) {
             let c = l.texts();
             let mut lines = HashSet::new();
@@ -830,9 +723,9 @@ mod tests {
                 }
             }
             let (a, b): (HashSet<_>, HashSet<_>) = (c.one.keys().collect(), first.one.keys().collect());
-            assert_eq!(a, b, "{}: not the same texts as {}", l.code, "pl");
+            assert_eq!(a, b, "{}: not the same texts as {}", l.code, "ko");
             let (a, b): (HashSet<_>, HashSet<_>) = (c.forms.keys().collect(), first.forms.keys().collect());
-            assert_eq!(a, b, "{}: not the same forms as {}", l.code, "pl");
+            assert_eq!(a, b, "{}: not the same forms as {}", l.code, "ko");
         }
     }
 }

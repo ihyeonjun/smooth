@@ -652,7 +652,7 @@ mod tests {
         codes.iter().map(|c| crate::i18n::find(c).unwrap().words()).collect()
     }
     fn some() -> Vec<&'static Words> {
-        say(&["en", "pl", "ru"])
+        say(&["en", "ja", "ko"])
     }
     #[test]
     fn understands() {
@@ -664,16 +664,7 @@ mod tests {
         assert_eq!(p("Call tomorrow 10:+5"), Some(("Call 10:+5".into(), t.add(1), None)));
         assert_eq!(p("Call tomorrow 00:05"), Some(("Call".into(), t.add(1), Some(5))));
         assert_eq!(p("Dentist at 3 pm, room 5"), Some(("Dentist room 5".into(), t, Some(900))), "as with \"3pm,\"");
-        assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
-        assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
-        assert_eq!(p("Стоматолог завтра в 15:30"), Some(("Стоматолог".into(), t.add(1), Some(930))));
-        assert_eq!(p("Обед сегодня в 13:00"), Some(("Обед".into(), t, Some(780))));
-        assert_eq!(p("Звонок послезавтра"), Some(("Звонок".into(), t.add(2), None)));
-        assert_eq!(p("Обед в четверг 12:00"), Some(("Обед".into(), t.add(7), Some(720))));
-        for (name, ahead) in [("понедельник", 4), ("вторник", 5), ("среду", 6), ("пятницу", 1), ("субботу", 2), ("воскресенье", 3)] {
-            assert_eq!(p(&format!("Звонок в {name}")), Some(("Звонок".into(), t.add(ahead), None)));
-        }
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
@@ -686,7 +677,6 @@ mod tests {
         assert_eq!(p("Pay 12.50 on Friday"), ("Pay 12.50".into(), t.add(1), None));
         assert_eq!(p("Pay 12.50 at 15:00"), ("Pay 12.50".into(), t, Some(900)));
         assert_eq!(p("Spend it on 12.50"), ("Spend it on 12.50".into(), t, None));
-        assert_eq!(p("Obiad o 12.30"), ("Obiad".into(), t, Some(750)));
         assert_eq!(p("Lunch at 12.30"), ("Lunch".into(), t, Some(750)));
         assert_eq!(p("Lunch tomorrow at 12.30"), ("Lunch".into(), t.add(1), Some(750)));
         assert_eq!(p("Lunch tomorrow 12.30"), ("Lunch".into(), t.add(1), Some(750)));
@@ -700,21 +690,12 @@ mod tests {
         let p = |s: &str| read(&some(), s, t, t).map(|e| (e.title, e.day, e.minutes));
         // After a joiner.
         assert_eq!(p("Call Sam on fri"), Some(("Call Sam".into(), t.add(1), None)));
-        assert_eq!(p("Kino w pt"), Some(("Kino".into(), t.add(1), None)));
         // Not the first word, and nothing but a time after it.
         assert_eq!(p("Dentist sat 3pm"), Some(("Dentist".into(), t.add(2), Some(900))));
         assert_eq!(p("Dentist sat 3 pm"), Some(("Dentist".into(), t.add(2), Some(900))));
-        assert_eq!(p("Dentysta sob 15:30"), Some(("Dentysta".into(), t.add(2), Some(930))));
         assert_eq!(p("Dentist sat"), Some(("Dentist".into(), t.add(2), None)));
         // Also with the word that belongs to the time.
-        for (text, ahead, time) in [
-            ("Dentist wed at 3pm", 6, 900),
-            ("Dentist fri @ 3:30 pm", 1, 930),
-            ("Dentist mon at 9", 4, 540),
-            ("Dentist mon at 9 am", 4, 540),
-            ("Dentist fri at noon", 1, 720),
-            ("Dentist pt o 15:30", 1, 930),
-        ] {
+        for (text, ahead, time) in [("Dentist wed at 3pm", 6, 900), ("Dentist fri @ 3:30 pm", 1, 930), ("Dentist mon at 9", 4, 540), ("Dentist mon at 9 am", 4, 540), ("Dentist fri at noon", 1, 720)] {
             assert_eq!(p(text), Some(("Dentist".into(), t.add(ahead), Some(time))), "{text}");
         }
         assert_eq!(p("They sat at 5 tables"), Some(("They sat at 5 tables".into(), t, None)));
@@ -732,124 +713,13 @@ mod tests {
     fn other_languages() {
         let t = Date::new(2026, 12, 24); // Thursday
         let all = [
-            ("de", "Zahnarzt morgen um 15 Uhr", "Zahnarzt", 1, Some(900)),
-            ("de", "Zahnarzt übermorgen 15 Uhr 30", "Zahnarzt", 2, Some(930)),
-            ("de", "Essen am Samstag 12.30 Uhr", "Essen", 2, Some(750)),
-            ("de", "Arzt am 3 Mai", "Arzt", 130, None),
-            ("de", "Am 3. Mai zum Arzt", "zum Arzt", 130, None),
-            ("de", "Am 3 Aufgaben arbeiten morgen", "Am 3 Aufgaben arbeiten", 1, None),
-            ("de", "Say I am 5 minutes late", "Say I am 5 minutes late", 0, None),
-            ("de", "Zahnarzt morgen 10 am", "Zahnarzt", 1, Some(600)),
             ("ko", "치과 PM 3시", "치과", 0, Some(900)),
             ("ko", "치과 AM 12:00", "치과", 0, Some(0)),
             ("ja", "PM 3:00 歯医者", "歯医者", 0, Some(900)),
-            ("de", "Kino Sa 20 Uhr", "Kino", 2, Some(1200)),
-            ("de", "Film heute Abend um 8:30", "Film", 0, Some(1230)),
-            ("de", "Was tun", "Was tun", 0, None),
-            ("ru", "Фильм сегодня вечером в 8:30", "Фильм", 0, Some(1230)),
-            ("pl", "Film dziś wieczorem o 8:30", "Film", 0, Some(1230)),
-            ("fr", "Dentiste demain à 15h30", "Dentiste", 1, Some(930)),
-            ("fr", "déjeuner 13h", "déjeuner", 0, Some(780)),
-            ("fr", "Appeler Luc après-demain", "Appeler Luc", 2, None),
-            ("fr", "Dîner samedi 20 h", "Dîner", 2, Some(1200)),
-            // "mon" is Monday in English, "à" stands before a day in French. Together they are no day.
-            ("fr", "Téléphoner à mon frère", "Téléphoner à mon frère", 0, None),
-            ("fr", "Passer à mon bureau demain à 15h", "Passer à mon bureau", 1, Some(900)),
-            ("fr", "Dentiste le mar à 15h", "Dentiste", 5, Some(900)),
-            ("fr", "Dentist on mon", "Dentist", 4, None),
-            ("fr", "Sport après demain 18h", "Sport", 2, Some(1080)),
-            ("fr", "Dîner ce soir 8h", "Dîner", 0, Some(1200)),
-            ("fr", "Dîner ce soir à 8", "Dîner", 0, Some(1200)),
-            ("fr", "Dîner 8h du soir", "Dîner", 0, Some(1200)),
-            ("fr", "Dentiste demain matin 9h", "Dentiste", 1, Some(540)),
-            ("fr", "Dîner ce soir 6 personnes", "Dîner ce soir 6 personnes", 0, None),
-            ("fr", "Aller à la mer", "Aller à la mer", 0, None),
-            ("fr", "Dentiste mer 15h", "Dentiste", 6, Some(900)),
-            ("es", "Dentista mañana a las 15:30", "Dentista", 1, Some(930)),
-            ("es", "Dentista pasado mañana a las 9", "Dentista", 2, Some(540)),
-            ("es", "Comer el sábado 14:00", "Comer", 2, Some(840)),
-            ("es", "Película esta noche a las 8", "Película", 0, Some(1200)),
-            ("es", "Cena a las 9 de la noche", "Cena", 0, Some(1260)),
-            ("it", "Dentista domani alle ore 15:30", "Dentista", 1, Some(930)),
-            ("it", "Film stasera alle 8:30", "Film", 0, Some(1230)),
-            ("it", "Cena sabato alle 20:00", "Cena", 2, Some(1200)),
-            ("pt", "Dentista amanhã às 15h30", "Dentista", 1, Some(930)),
-            ("pt", "Ligar depois de amanhã às 9h", "Ligar", 2, Some(540)),
-            ("pt", "Jantar no sábado 20:00", "Jantar", 2, Some(1200)),
-            ("pt", "A segunda parte", "A segunda parte", 0, None),
-            ("pt", "Depois de amanhã, 9h dentista", "dentista", 2, Some(540)),
-            ("pt", "Ligar depois de comer", "Ligar depois de comer", 0, None),
-            ("pt", "Filme hoje à noite às 8:30", "Filme", 0, Some(1230)),
-            ("pt", "Dentista 9h amanhã", "Dentista", 1, Some(540)),
-            ("cs", "Zubař zítra v 15:30", "Zubař", 1, Some(930)),
-            ("cs", "Film dnes večer v 8:30", "Film", 0, Some(1230)),
-            ("cs", "Oběd v sobotu 12:00", "Oběd", 2, Some(720)),
-            ("hu", "Fogorvos holnap 15 óra", "Fogorvos", 1, Some(900)),
-            ("hu", "Ebéd szombaton 12:30", "Ebéd", 2, Some(750)),
-            ("hu", "Holnapután hívd Annát", "hívd Annát", 2, None),
-            ("tr", "Dişçi yarın 15:30'da", "Dişçi", 1, Some(930)),
-            ("tr", "Yemek cumartesi saat 13:00", "Yemek", 2, Some(780)),
-            ("tr", "Yemek akşam 8", "Yemek", 0, Some(1200)),
-            ("tr", "Bu akşam 9'da dizi", "dizi", 0, Some(1260)),
-            ("tr", "Akşam 9 buçukta dizi", "dizi", 0, Some(1290)),
-            ("tr", "Akşam 8 de dizi", "dizi", 0, Some(1200)),
-            ("tr", "Akşam 8de dizi", "dizi", 0, Some(1200)),
-            ("tr", "Yarın sabah 9'da toplantı", "toplantı", 1, Some(540)),
-            ("tr", "Yarın 15:30 da dişçi", "dişçi", 1, Some(930)),
-            ("tr", "Cumartesi akşamı 8'de sinema", "sinema", 2, Some(1200)),
-            ("tr", "Dişçi yarın saat 3'te", "Dişçi", 1, Some(900)),
-            ("tr", "Dişçi yarın saat 3 buçukta", "Dişçi", 1, Some(930)),
-            ("tr", "Dişçi saat 9 buçukta", "Dişçi", 0, Some(570)),
-            ("tr", "Yarın saat 15 te dişçi", "dişçi", 1, Some(900)),
-            ("tr", "Dişçi saat 15te", "Dişçi", 0, Some(900)),
-            ("tr", "Cumartesi günü sinema", "sinema", 2, None),
-            ("tr", "Dişçi bu cuma", "Dişçi", 1, None),
-            ("tr", "Dişçi önümüzdeki salı günü", "Dişçi", 5, None),
-            ("tr", "Ödevi yarına yap", "Ödevi yap", 1, None),
-            ("tr", "DİŞÇİ PAZARTESİ 15:00", "DİŞÇİ", 4, Some(900)),
-            ("tr", "5 de elma al", "5 de elma al", 0, None),
-            ("tr", "3 buçuk kilo elma al", "3 buçuk kilo elma al", 0, None),
-            ("tr", "2 saat 10 dakika çalış", "2 saat 10 dakika çalış", 0, None),
-            ("tr", "Saat 3 tane al", "Saat 3 tane al", 0, None),
-            ("tr", "Bu kitabı oku", "Bu kitabı oku", 0, None),
-            ("tr", "Annemi ara öbür gün", "Annemi ara", 2, None),
-            ("ar", "طبيب الأسنان غدًا الساعة 3 مساءً", "طبيب الأسنان", 1, Some(900)),
-            ("ar", "طبيب الأسنان بعد غد 15:30", "طبيب الأسنان", 2, Some(930)),
-            ("ar", "غداء يوم السبت الساعة ١٣:٠٠", "غداء", 2, Some(780)),
-            ("ar", "اجتماع غدا، 10 صباحا", "اجتماع", 1, Some(600)),
-            ("ar", "اجتماع الساعة 9 ونصف", "اجتماع", 0, Some(570)),
-            ("ar", "غداء غدًا ظهرًا", "غداء", 1, Some(720)),
-            ("ar", "صلاة 1 ظهرا", "صلاة", 0, Some(780)),
-            ("ar", "اتصل بالأم في الاحد", "اتصل بالأم", 3, None),
-            ("ar", "طبيب 5 يناير", "طبيب", 12, None),
-            ("ar", "طبيب ٥ كانون الثاني الساعة ٣ م", "طبيب", 12, Some(900)),
-            ("ar", "شراء 3 تفاحات", "شراء 3 تفاحات", 0, None),
-            ("ar", "الساعة 3 وربع", "الساعة 3 وربع", 0, None),
-            ("fa", "دندان‌پزشک فردا ساعت ۱۵:۳۰", "دندان‌پزشک", 1, Some(930)),
-            ("fa", "ناهار شنبه ساعت 1 بعد از ظهر", "ناهار", 2, Some(780)),
-            ("fa", "جلسه پس‌فردا 9 صبح", "جلسه", 2, Some(540)),
-            ("fa", "جلسه فردا ساعت 5", "جلسه", 1, Some(1020)),
-            ("fa", "جلسه ساعت 5 و نیم", "جلسه", 0, Some(1050)),
-            ("fa", "ناهار فردا ظهر", "ناهار", 1, Some(720)),
-            ("fa", "تماس در سه شنبه", "تماس", 5, None),
-            ("fa", "دندان‌پزشک ۵ ژانویه", "دندان‌پزشک", 12, None),
-            ("fa", "خرید ۳ سیب", "خرید ۳ سیب", 0, None),
-            ("vi", "Nha sĩ ngày mai lúc 15h30", "Nha sĩ", 1, Some(930)),
-            ("vi", "Ăn trưa thứ bảy 12 giờ", "Ăn trưa", 2, Some(720)),
-            ("vi", "Phim tối nay lúc 8:30", "Phim", 0, Some(1230)),
-            ("vi", "Họp 3 giờ chiều", "Họp", 0, Some(900)),
             ("ko", "내일 오후 3시 치과", "치과", 1, Some(900)),
             ("ko", "토요일 12시 30분 점심", "점심", 2, Some(750)),
             ("ko", "영화 오늘 밤 8시", "영화", 0, Some(1200)),
             ("ko", "내일 15:30에 치과", "치과", 1, Some(930)),
-            ("zh-cn", "明天下午3点看牙医", "看牙医", 1, Some(900)),
-            ("zh-cn", "周六12点半午餐", "午餐", 2, Some(750)),
-            ("zh-cn", "后天 15：30 开会", "开会", 2, Some(930)),
-            ("zh-cn", "今晚8点看电影", "看电影", 0, Some(1200)),
-            ("zh-cn", "买2张票", "买2张票", 0, None),
-            ("zh-tw", "明天下午3點30分看牙醫", "看牙醫", 1, Some(930)),
-            ("zh-tw", "今晚8點看電影", "看電影", 0, Some(1200)),
-            ("zh-tw", "看牙醫 星期六 15:30", "看牙醫", 2, Some(930)),
             ("ja", "明日の15時に歯医者", "歯医者", 1, Some(900)),
             ("ja", "明後日 15時30分 会議", "会議", 2, Some(930)),
             ("ja", "土曜日に買い物", "買い物", 2, None),
@@ -857,96 +727,6 @@ mod tests {
             ("ja", "明日の会議の資料", "明日の会議の資料", 0, None),
             ("ja", "今夜8時に映画", "映画", 0, Some(1200)),
             ("ja", "今日中に返事", "今日中に返事", 0, None),
-            ("uk", "Стоматолог завтра о 15:30", "Стоматолог", 1, Some(930)),
-            ("uk", "Обід у суботу о 12:00", "Обід", 2, Some(720)),
-            ("uk", "Фільм сьогодні ввечері о 8", "Фільм", 0, Some(1200)),
-            ("uk", "Кіно післязавтра о 8 вечора", "Кіно", 2, Some(1200)),
-            ("ca", "Dentista demà a les 15:30", "Dentista", 1, Some(930)),
-            ("ca", "Dinar dissabte a les 14:00", "Dinar", 2, Some(840)),
-            ("ca", "Sopar a les 9 del vespre", "Sopar", 0, Some(1260)),
-            ("ca", "Dentista el 3 de maig", "Dentista", 130, None),
-            ("ca", "Cinema aquest vespre a les 8", "Cinema", 0, Some(1200)),
-            ("ca", "Metge el 5 d'abril", "Metge", 102, None),
-            ("id", "Dokter gigi besok jam 15:30", "Dokter gigi", 1, Some(930)),
-            ("id", "Makan siang hari Sabtu pukul 12:00", "Makan siang", 2, Some(720)),
-            ("id", "Film malam ini pukul 8", "Film", 0, Some(1200)),
-            ("id", "Makan malam jam 8 malam", "Makan malam", 0, Some(1200)),
-            ("sk", "Zubár zajtra o 15:30", "Zubár", 1, Some(930)),
-            ("sk", "Obed v sobotu o 12:00", "Obed", 2, Some(720)),
-            ("sk", "Film dnes večer o 8", "Film", 0, Some(1200)),
-            ("sk", "Zubár 3. mája", "Zubár", 130, None),
-            ("bn", "ডেন্টিস্ট আগামীকাল 15:30", "ডেন্টিস্ট", 1, Some(930)),
-            ("bn", "সিনেমা আজ রাতে 8:30", "সিনেমা", 0, Some(1230)),
-            ("bn", "শনিবার বিকাল 3টায় মিটিং", "মিটিং", 2, Some(900)),
-            ("th", "พรุ่งนี้ 15:30 หมอฟัน", "หมอฟัน", 1, Some(930)),
-            ("th", "ดูหนัง คืนนี้ 8:30", "ดูหนัง", 0, Some(1230)),
-            ("th", "ประชุม พรุ่งนี้ เวลา 9:00", "ประชุม", 1, Some(540)),
-            ("kk", "Тіс дәрігері ертең сағат 15:30-да", "Тіс дәрігері", 1, Some(930)),
-            ("kk", "Түскі ас сенбіде 12:00", "Түскі ас", 2, Some(720)),
-            ("kk", "Фильм бүгін кешке 8:30", "Фильм", 0, Some(1230)),
-            ("kk", "Кездесу 3 мамырда", "Кездесу", 130, None),
-            ("nl", "Tandarts morgen om 15 uur", "Tandarts", 1, Some(900)),
-            ("nl", "Lunch zaterdag om 12:30", "Lunch", 2, Some(750)),
-            ("nl", "Tandarts op 3 mei", "Tandarts", 130, None),
-            ("nl", "Film vanavond om 8", "Film", 0, Some(1200)),
-            ("nl", "Eten om 8 uur 's avonds", "Eten", 0, Some(1200)),
-            ("sv", "Tandläkare imorgon kl 15:30", "Tandläkare", 1, Some(930)),
-            ("sv", "Lunch på lördag klockan 12", "Lunch", 2, Some(720)),
-            ("sv", "Film i kväll kl. 8.30", "Film", 0, Some(1230)),
-            ("sv", "Tandläkare den 3 maj", "Tandläkare", 130, None),
-            ("da", "Tandlæge i morgen kl. 15:30", "Tandlæge", 1, Some(930)),
-            ("da", "Frokost på lørdag kl. 12", "Frokost", 2, Some(720)),
-            ("da", "Film i aften kl. 8", "Film", 0, Some(1200)),
-            ("da", "Tandlæge den 3. maj", "Tandlæge", 130, None),
-            ("nb", "Tannlege i overmorgen klokka 9:00", "Tannlege", 2, Some(540)),
-            ("nb", "Lunsj på lørdag kl. 12", "Lunsj", 2, Some(720)),
-            ("nb", "Film i kveld kl. 8", "Film", 0, Some(1200)),
-            ("nb", "Tannlege 3. mai", "Tannlege", 130, None),
-            ("fi", "Hammaslääkäri huomenna klo 15:30", "Hammaslääkäri", 1, Some(930)),
-            ("fi", "Lounas lauantaina klo 12", "Lounas", 2, Some(720)),
-            ("fi", "Elokuva tänä iltana klo 8", "Elokuva", 0, Some(1200)),
-            ("fi", "Hammaslääkäri 3. toukokuuta", "Hammaslääkäri", 130, None),
-            ("el", "Οδοντίατρος αύριο στις 15:30", "Οδοντίατρος", 1, Some(930)),
-            ("el", "Φαγητό το Σάββατο στις 14:00", "Φαγητό", 2, Some(840)),
-            ("el", "Ταινία απόψε στις 8", "Ταινία", 0, Some(1200)),
-            ("el", "Οδοντίατρος στις 3 Μαΐου", "Οδοντίατρος", 130, None),
-            ("ro", "Dentist mâine la ora 15:30", "Dentist", 1, Some(930)),
-            ("ro", "Prânz sâmbătă la 12:30", "Prânz", 2, Some(750)),
-            ("ro", "Film diseară la 8", "Film", 0, Some(1200)),
-            ("ro", "Dentist pe 3 mai", "Dentist", 130, None),
-            ("bg", "Зъболекар утре в 15:30", "Зъболекар", 1, Some(930)),
-            ("bg", "Обяд в събота от 12:30", "Обяд", 2, Some(750)),
-            ("bg", "Филм тази вечер в 8", "Филм", 0, Some(1200)),
-            ("bg", "Зъболекар на 3 май", "Зъболекар", 130, None),
-            ("hr", "Zubar sutra u 15:30", "Zubar", 1, Some(930)),
-            ("hr", "Ručak u subotu u 12:30", "Ručak", 2, Some(750)),
-            ("hr", "Film večeras u 8", "Film", 0, Some(1200)),
-            ("hr", "Zubar 3. svibnja", "Zubar", 130, None),
-            ("sr", "Zubar prekosutra u 15:30", "Zubar", 2, Some(930)),
-            ("sr", "Ручак у суботу у 12:30", "Ручак", 2, Some(750)),
-            ("sr", "Филм вечерас у 8", "Филм", 0, Some(1200)),
-            ("sr", "Zubar 3. maja", "Zubar", 130, None),
-            ("sl", "Zobar jutri ob 15:30", "Zobar", 1, Some(930)),
-            ("sl", "Kosilo v soboto ob 12:30", "Kosilo", 2, Some(750)),
-            ("sl", "Film nocoj ob 8", "Film", 0, Some(1200)),
-            ("sl", "Zobar 3. maja", "Zobar", 130, None),
-            ("lt", "Odontologas rytoj 15:30", "Odontologas", 1, Some(930)),
-            ("lt", "Pietūs šeštadienį 12 val.", "Pietūs", 2, Some(720)),
-            ("lt", "Filmas šiandien vakare 8:30", "Filmas", 0, Some(1230)),
-            ("lt", "Odontologas gegužės 3 d.", "Odontologas", 130, None),
-            ("lv", "Zobārsts rīt plkst. 15:30", "Zobārsts", 1, Some(930)),
-            ("lv", "Pusdienas sestdien plkst. 12", "Pusdienas", 2, Some(720)),
-            ("lv", "Filma šovakar plkst. 8", "Filma", 0, Some(1200)),
-            ("lv", "Zobārsts 3. maijā", "Zobārsts", 130, None),
-            ("et", "Hambaarst homme kell 15:30", "Hambaarst", 1, Some(930)),
-            ("et", "Lõuna laupäeval kell 12", "Lõuna", 2, Some(720)),
-            ("et", "Film täna õhtul kell 8", "Film", 0, Some(1200)),
-            ("et", "Hambaarst 3. mail", "Hambaarst", 130, None),
-            ("hi", "दंत चिकित्सक कल 15:30", "दंत चिकित्सक", 1, Some(930)),
-            ("hi", "शनिवार को दोपहर 3 बजे मीटिंग", "मीटिंग", 2, Some(900)),
-            ("hi", "दंत चिकित्सक 3 मई को", "दंत चिकित्सक", 130, None),
-            ("hi", "फ़िल्म आज शाम 8:30 बजे", "फ़िल्म", 0, Some(1230)),
-            ("hi", "सोमवार को मीटिंग", "मीटिंग", 4, None),
         ];
         let wrong = all.iter().filter_map(|(code, text, title, ahead, time)| {
             let e = read(&say(&["en", code]), text, t, t)?;
@@ -1021,51 +801,6 @@ mod tests {
         }
     }
     #[test]
-    fn an_hour_on_its_own_in_spanish() {
-        let t = Date::new(2026, 12, 24); // Thursday
-        let all = [
-            ("Dentista a las 9", "Dentista", 0, Some(540)),
-            ("Dentista a las 9 mañana", "Dentista", 1, Some(540)),
-            ("Dentista a las 9 el viernes", "Dentista", 1, Some(540)),
-            ("Junta mañana a las 9 con Ana", "Junta con Ana", 1, Some(540)),
-            ("Mañana a las 9 dentista", "dentista", 1, Some(540)),
-            // The way it is said: nobody means the night.
-            ("Comida mañana a la 1", "Comida", 1, Some(780)),
-            ("Junta a las 3", "Junta", 0, Some(900)),
-            ("Gimnasio a las 7", "Gimnasio", 0, Some(420)),
-            // Counted to twenty-four.
-            ("Tren a las 3 hrs", "Tren", 0, Some(180)),
-            ("Tren a las 03", "Tren", 0, Some(180)),
-            ("Junta mañana a las 17 horas", "Junta", 1, Some(1020)),
-            // The part of the day is said in more than one way.
-            ("Cena a las 9 en la noche", "Cena", 0, Some(1260)),
-            ("Mañana a las 9 por la noche cena", "cena", 1, Some(1260)),
-            ("Cena mañana por la noche a las 9", "Cena", 1, Some(1260)),
-            ("Vuelo a las 3 de la madrugada", "Vuelo", 0, Some(180)),
-            ("Comida a la 1 del mediodía", "Comida", 0, Some(780)),
-            ("Junta a las 9 y media", "Junta", 0, Some(570)),
-            ("Mañana a las 9 y media junta", "junta", 1, Some(570)),
-            ("Cena a las 9 y media de la noche", "Cena", 0, Some(1290)),
-            // What is counted, and what is not understood, stays as it is.
-            ("Invitar a las 3 amigas", "Invitar a las 3 amigas", 0, None),
-            ("Mañana llamar a las 2 clínicas", "llamar a las 2 clínicas", 1, None),
-            ("Por la noche 3 pastillas", "Por la noche 3 pastillas", 0, None),
-            ("Cambiar a la 2", "Cambiar a la 2", 0, None),
-            ("Mañana a las 10 menos cuarto junta", "a las 10 menos cuarto junta", 1, None),
-            ("Mañana a las 9 o 10 junta", "a las 9 o 10 junta", 1, None),
-            ("Ir a las 25", "Ir a las 25", 0, None),
-            ("Clase de las 9 a las 11", "Clase de las 9 a las 11", 0, None),
-            ("Regar a las 7 y a las 8", "Regar a las 7 y a las 8", 0, None),
-            ("Estudiar 3 y media horas", "Estudiar 3 y media horas", 0, None),
-        ];
-        let wrong = all.iter().filter_map(|(text, title, ahead, time)| {
-            let e = read(&say(&["en", "es"]), text, t, t)?;
-            let got = (e.title.as_str(), e.day.days() - t.days(), e.minutes);
-            (got != (*title, *ahead, *time)).then(|| format!("{text} -> {got:?}"))
-        });
-        assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
-    }
-    #[test]
     fn this_day() {
         let t = Date::new(2026, 12, 23); // Wednesday
         let p = |s: &str| read(&some(), s, t, t).map(|e| (e.title, e.day.days() - t.days(), e.minutes)).unwrap();
@@ -1078,8 +813,6 @@ mod tests {
         assert_eq!(p("Exam next fri 3pm"), ("Exam".into(), 2, Some(900)));
         assert_eq!(p("Exam next Thursday"), ("Exam".into(), 1, None));
         assert_eq!(p("Exam next Wednesday"), ("Exam".into(), 7, None));
-        assert_eq!(p("Egzamin w ten piątek"), ("Egzamin".into(), 2, None));
-        assert_eq!(p("Kino w tę sobotę"), ("Kino".into(), 3, None));
         assert_eq!(p("Read this tomorrow"), ("Read this".into(), 1, None));
         assert_eq!(p("Watch this sun rise"), ("Watch this sun rise".into(), 0, None));
         assert_eq!(p("Finish this report"), ("Finish this report".into(), 0, None));
@@ -1111,68 +844,26 @@ mod tests {
             // Not dates.
             ("en", "Top 10 December songs", "Top 10 December songs", "2026-12-24", None),
             ("en", "Review the 5 May report", "Review the 5 May report", "2026-12-24", None),
-            ("de", "Urlaub für Mai 5 Tage", "Urlaub für Mai 5 Tage", "2026-12-24", None),
-            ("pt", "Dar ao Marco 20", "Dar ao Marco 20", "2026-12-24", None),
-            ("hu", "Fogorvos 2026. január 5.", "Fogorvos 2026. január 5.", "2026-12-24", None),
             ("ko", "2026년 1월 5일 치과", "2026년 1월 5일 치과", "2026-12-24", None),
-            ("tr", "Dişçi 2026 5 Ocak", "Dişçi 2026 5 Ocak", "2026-12-24", None),
             ("en", "In May 5 days off", "In May 5 days off", "2026-12-24", None),
             ("en", "Email Jan 3 times", "Email Jan 3 times", "2026-12-24", None),
             ("en", "Top 10 Dec songs", "Top 10 Dec songs", "2026-12-24", None),
             ("en", "Review 2025-01-15 report", "Review 2025-01-15 report", "2026-12-24", None),
             ("en", "Trip Dec 25 2025", "Trip Dec 25 2025", "2026-12-24", None),
             ("en", "Dinner 5 Jan's place", "Dinner 5 Jan's place", "2026-12-24", None),
-            ("de", "Im Mai 5 Tage Urlaub", "Im Mai 5 Tage Urlaub", "2026-12-24", None),
-            ("vi", "Nghỉ 5 tháng 2 tuần", "Nghỉ 5 tháng 2 tuần", "2026-12-24", None),
-            ("vi", "Mỗi ngày 5h tập thể dục", "Mỗi ngày tập thể dục", "2026-12-24", Some(300)),
-            ("pt", "Todo dia 8h academia", "Todo dia academia", "2026-12-24", Some(480)),
-            ("it", "Visitare il Mar Morto", "Visitare il Mar Morto", "2026-12-24", None),
             ("ja", "2月30日に歯医者", "2月30日に歯医者", "2026-12-24", None),
             ("en", "Call May", "Call May", "2026-12-24", None),
             ("en", "Party Feb 30", "Party Feb 30", "2026-12-24", None),
             ("en", "Call May 5 pm", "Call May", "2026-12-24", Some(1020)),
             ("en", "Read the May 5 report", "Read the May 5 report", "2026-12-24", None),
             ("en", "Trip 2027-13-05", "Trip 2027-13-05", "2026-12-24", None),
-            ("de", "Zahnarzt am 5. Januar um 15 Uhr", "Zahnarzt", "2027-01-05", Some(900)),
-            ("fr", "Dentiste le 1er février à 15h30", "Dentiste", "2027-02-01", Some(930)),
-            ("es", "Dentista el 5 de enero de 2028 a las 15:30", "Dentista", "2028-01-05", Some(930)),
-            ("es", "Cena mar 20:00", "Cena", "2026-12-29", Some(1200)),
-            ("it", "Dentista il 5 gennaio alle 15:30", "Dentista", "2027-01-05", Some(930)),
-            ("pt", "Dentista no dia 5 de março às 9h", "Dentista", "2027-03-05", Some(540)),
-            ("pl", "Dentysta 5 stycznia o 15:30", "Dentysta", "2027-01-05", Some(930)),
-            ("cs", "Zubař 5. ledna v 15:30", "Zubař", "2027-01-05", Some(930)),
-            ("hu", "Fogorvos január 5-én 15:30", "Fogorvos", "2027-01-05", Some(930)),
-            ("tr", "Dişçi 5 Ocak'ta 15:30", "Dişçi", "2027-01-05", Some(930)),
-            ("ru", "Стоматолог 5 января в 15:30", "Стоматолог", "2027-01-05", Some(930)),
-            ("vi", "Nha sĩ vào ngày 5 tháng 12 lúc 15h30", "Nha sĩ", "2027-12-05", Some(930)),
             ("ko", "1월 5일 오후 3시 치과", "치과", "2027-01-05", Some(900)),
             ("ko", "1월5일에 치과", "치과", "2027-01-05", None),
             ("ja", "1月5日15時に歯医者", "歯医者", "2027-01-05", Some(900)),
             ("ja", "12月31日に買い物", "買い物", "2026-12-31", None),
             ("ja", "1月5日中に返事", "1月5日中に返事", "2026-12-24", None),
-            ("de", "Zahnarzt Di 5. Okt. 15 Uhr", "Zahnarzt", "2027-10-05", Some(900)),
-            ("fr", "Dentiste mar 5 janvier avec Luc", "Dentiste avec Luc", "2027-01-05", None),
-            ("fr", "Dentiste 5 fevrier", "Dentiste", "2027-02-05", None),
-            ("es", "Dentista el 5 de enero del 2028", "Dentista", "2028-01-05", None),
-            ("pl", "Spotkanie 5 stycznia z Anną", "Spotkanie z Anną", "2027-01-05", None),
-            ("hu", "Fogorvos 2028. január 5.", "Fogorvos", "2028-01-05", None),
-            ("hu", "Fogorvos május 5. Annával", "Fogorvos Annával", "2027-05-05", None),
-            ("fr", "Dîner avec Sam 5 janvier", "Dîner avec Sam", "2027-01-05", None),
-            ("de", "Geschenk für Sun 5. Januar", "Geschenk für Sun", "2027-01-05", None),
-            ("de", "Zahnarzt 5. Jan um 15 Uhr", "Zahnarzt", "2027-01-05", Some(900)),
-            ("ru", "Стоматолог 5 января 2028г.", "Стоматолог", "2028-01-05", None),
-            ("vi", "Nha sĩ thứ ba ngày 5 tháng 1", "Nha sĩ", "2027-01-05", None),
-            ("zh-cn", "1月5日周二看牙医", "看牙医", "2027-01-05", None),
-            ("tr", "Dişçi 5 KASIM", "Dişçi", "2027-11-05", None),
-            ("tr", "Dişçi 5 NİSAN", "Dişçi", "2027-04-05", None),
-            ("tr", "Dişçi 5 Ocak Salı 15:30", "Dişçi", "2027-01-05", Some(930)),
-            ("ru", "Стоматолог 5 января 2028 года", "Стоматолог", "2028-01-05", None),
-            ("ru", "Стоматолог 5-го янв", "Стоматолог", "2027-01-05", None),
-            ("vi", "Nha sĩ 5 tháng 1 năm 2028", "Nha sĩ", "2028-01-05", None),
             ("ko", "2028년 1월 5일 치과", "치과", "2028-01-05", None),
             ("ja", "2028年 1月5日 歯医者", "歯医者", "2028-01-05", None),
-            ("zh-cn", "1月5号下午3点看牙医", "看牙医", "2027-01-05", Some(900)),
-            ("zh-tw", "2028年1月5日 看牙醫", "看牙醫", "2028-01-05", None),
         ];
         let wrong = all.iter().filter_map(|(code, text, title, day, time)| {
             let e = read(&say(&["en", code]), text, t, t)?;
@@ -1182,20 +873,11 @@ mod tests {
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
     }
     #[test]
-    fn chinese_and_japanese_side_by_side() {
-        let t = Date::new(2026, 12, 24);
-        let p = |s: &str| read(&say(&["en", "ja", "zh-cn"]), s, t, t).map(|e| (e.title, e.day.days() - t.days(), e.minutes)).unwrap();
-        assert_eq!(p("明天下午3点看牙医"), ("看牙医".into(), 1, Some(900)));
-        assert_eq!(p("明日の15時に歯医者"), ("歯医者".into(), 1, Some(900)));
-        assert_eq!(p("今日中に返事"), ("今日中に返事".into(), 0, None), "by the end of today, which is no day to put it on");
-    }
-    #[test]
     fn a_page_of_another_day() {
         let (t, page) = (Date::new(2026, 12, 24), Date::new(2026, 12, 30));
         let p = |s: &str| read(&some(), s, t, page).map(|e| (e.title, e.day));
         assert_eq!(p("Lunch 13:00"), Some(("Lunch".into(), page)), "no day is named");
         assert_eq!(p("Lunch today 13:00"), Some(("Lunch".into(), t)));
-        assert_eq!(p("Obiad dzisiaj"), Some(("Obiad".into(), t)));
         assert_eq!(p("Lunch tomorrow"), Some(("Lunch".into(), t.add(1))));
         // Only the first day counts, also when it is today.
         assert_eq!(p("Today read the Monday report"), Some(("read the Monday report".into(), t)));
@@ -1204,16 +886,14 @@ mod tests {
     fn sums_with_days() {
         // A Thursday.
         let t = Date::new(2026, 12, 24);
-        let sum = |s: &str| total(&say(&["en", "de", "pl"]), s, t);
+        let sum = |s: &str| total(&say(&["en", "ja", "ko"]), s, t);
         let day = |y, m, d| Some(Sum::Day(Date::new(y, m, d)));
         assert_eq!(sum("today + 90"), day(2027, 3, 24));
         assert_eq!(sum("Tomorrow+2 days"), day(2026, 12, 27));
-        assert_eq!(sum("heute - 10d"), day(2026, 12, 14));
         assert_eq!(sum("5 march - 1"), day(2027, 3, 4));
         assert_eq!(sum("2024-02-28 + 2"), day(2024, 3, 1));
         assert_eq!(sum("friday - today"), Some(Sum::Days(1)));
         assert_eq!(sum("today - 5 march"), Some(Sum::Days(71)));
-        assert_eq!(sum("1.2.2027 - dziś"), Some(Sum::Days(39)));
         assert_eq!(sum("today - 2026-01-01"), Some(Sum::Days(357)));
         assert_eq!(sum("24.12. - today"), Some(Sum::Days(0)));
         assert_eq!(sum("1.2. - 1"), day(2027, 1, 31));
@@ -1234,8 +914,6 @@ mod tests {
         assert_eq!(duration("1h, 30m"), Some(5400));
         assert_eq!(timer("timer 1.5h"), Some(5400));
         assert_eq!(timer("timer 1:30"), Some(90));
-        assert_eq!(timer("مؤقت لمدة 10 دقائق"), Some(600));
-        assert_eq!(timer("تایمر ۱۰"), Some(600));
     }
 
     #[test]
@@ -1244,12 +922,6 @@ mod tests {
             ("25", 1500),
             ("10m", 600),
             ("1h 30m", 5400),
-            ("1ч 30м", 5400),
-            ("2 часа 5 минут", 7500),
-            ("1,5 ч", 5400),
-            ("90 сек", 90),
-            ("1 минута 30 секунд", 90),
-            ("1 минуту 1 секунду", 61),
             ("1h30", 5400),
             ("90s", 90),
             ("1:30", 90),
@@ -1271,8 +943,6 @@ mod tests {
             ("1 minute", 60),
             ("30 seconds", 30),
             ("2 hrs 1 second", 7201),
-            ("1 godzinę 2 minuty", 3720),
-            ("45 sekund", 45),
             ("5/10m", 0),
             ("1 30m", 0),
             ("1h, 30m", 5400),
@@ -1289,26 +959,7 @@ mod tests {
         ] {
             assert_eq!(length(&some(), s).unwrap_or(0), v, "{s}");
         }
-        for (s, v) in [
-            ("timer .5h", 1800),
-            ("Timer 10 Minuten", 600),
-            ("таймер 1 минуту", 60),
-            ("minuteur 10 mn", 600),
-            ("minuteur 1h 30min", 5400),
-            ("计时10分钟", 600),
-            ("10分タイマー", 600),
-            ("タイマー １時間３０分", 5400),
-            ("타이머 25", 1500),
-            ("zamanlayıcı 90 sn", 90),
-            ("مؤقت 1 س 30 د", 5400),
-            ("مؤقت ٩٠ ثانية", 90),
-            ("تایمر ۱ ساعت ۳۰ دقیقه", 5400),
-            ("sayac 10", 600),
-            ("hẹn giờ 5 phút", 300),
-            ("timer 1:30:00", 5400),
-            ("timer", 0),
-            ("timers 10", 0),
-        ] {
+        for (s, v) in [("timer .5h", 1800), ("10分タイマー", 600), ("タイマー １時間３０分", 5400), ("타이머 25", 1500), ("timer 1:30:00", 5400), ("timer", 0), ("timers 10", 0)] {
             assert_eq!(timer(s).unwrap_or(0), v, "{s}");
         }
     }

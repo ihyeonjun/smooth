@@ -798,7 +798,6 @@ limit nearly used up = 한도에 거의 도달했습니다
 limit is back = 한도가 초기화되었습니다
 There is no such file = 파일을 찾을 수 없습니다
 Where the numbers come from = 데이터 출처
-Found: = 찾은 항목:
 Reads what it writes down on this PC = 이 PC에 기록된 데이터를 읽습니다
 Ask Claude Code for its limits = Claude Code에 한도 물어보기
 Ask Codex for its limits = Codex에 한도 물어보기
